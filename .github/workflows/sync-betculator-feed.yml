@@ -1,0 +1,40 @@
+name: Sync Betculator Shared Cache Feed
+
+on:
+  schedule:
+    # Twice daily + weekend pre-kickoff odds/lineup refresh (UTC)
+    - cron: "0 7,18 * * *"
+    - cron: "30 13 * * 6,0"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-feed:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Fetch sports APIs and build compact JSON cache
+        env:
+          FOOTBALL_DATA_API_KEY: ${{ secrets.FOOTBALL_DATA_API_KEY }}
+          API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+          THE_ODDS_API_KEY: ${{ secrets.THE_ODDS_API_KEY }}
+        run: python scripts/build_betculator_feed.py
+
+      - name: Commit updated feed/betculator_feed.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add feed/betculator_feed.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: refresh Betculator shared sports feed"
+            git push
+          fi
