@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Betculator — Privacy Policy</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --border: #1f2937;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #10b981;
+    }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    main {
+      max-width: 780px;
+      margin: 36px auto;
+      padding: 28px 24px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+    }
+    h1 { color: var(--accent); margin-top: 0; font-size: 1.9rem; }
+    h2 { color: #ffffff; margin-top: 28px; font-size: 1.15rem; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+    p, li { color: var(--text); font-size: 0.96rem; }
+    .meta { color: var(--muted); font-size: 0.88rem; margin-bottom: 20px; }
+    .notice {
+      margin-top: 24px;
+      padding: 14px 16px;
+      border-radius: 10px;
+      background: rgba(16, 185, 129, 0.10);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      font-size: 0.92rem;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Betculator Privacy Policy</h1>
+    <p class="meta">Package: <code>com.bibiniitech.betculator</code> &bull; Effective Date: December 2026 &bull; Developer: Bibinii Tech</p>
+
+    <p>
+      Betculator is an offline-first football probability calculator and match analytics companion.
+      We respect your privacy: <strong>Betculator does not require an account, does not collect personally identifiable information, and does not sell or share user data with advertisers or third parties.</strong>
+    </p>
+
+    <h2>1. Information Stored Locally on Your Device</h2>
+    <ul>
+      <li><strong>Analytics &amp; App Preferences:</strong> Your saved matches, Slip Lab legs, logged predictions, calibration stats, pinned leagues, virtual bankroll setting, and theme preferences are stored exclusively on your device using Android Room (SQLite) and SharedPreferences.</li>
+      <li><strong>Optional Personal API Keys:</strong> If you choose to enter personal third-party sports API keys in Settings, they are encrypted on-device using the Android Keystore (AES-256-GCM), excluded from cloud backups and device transfers, and sent only over HTTPS directly to the sports API provider you trigger.</li>
+    </ul>
+
+    <h2>2. Network Requests &amp; Third-Party Data Sources</h2>
+    <p>
+      To refresh public football fixtures, team standings, injury indicators, and reference decimal odds, Betculator connects over HTTPS to:
+    </p>
+    <ul>
+      <li>Our public read-only cached JSON sports feed hosted via GitHub.</li>
+      <li>Optional user-configured sports APIs (<code>football-data.org</code>, <code>API-Football</code>, or <code>The Odds API</code>) only when you explicitly enter your own key and tap sync.</li>
+    </ul>
+    <p>No personal identifiers, device advertising IDs, or location data are transmitted in these requests.</p>
+
+    <h2>3. Permissions Used</h2>
+    <ul>
+      <li><strong>Internet &amp; Network State:</strong> Used solely to download public sports fixture data over HTTPS.</li>
+      <li><strong>Notifications (Optional):</strong> Requested only if you enable Match Kickoff, Injury &amp; Value Alerts in Settings. Alerts are generated locally on your device.</li>
+    </ul>
+
+    <h2>4. Data Deletion &amp; Export</h2>
+    <p>
+      You have full control over your local data. You can export your prediction history as CSV or JSON from the Stats tab at any time, delete individual logs, or remove all locally stored data by clearing app storage or uninstalling the app.
+    </p>
+
+    <h2>5. Children's Privacy &amp; Responsible Analytics Notice (18+)</h2>
+    <p>
+      Betculator is intended for adult football analytics enthusiasts (18+) and is not directed at children under 13.
+    </p>
+    <div class="notice">
+      <strong>Disclaimer:</strong> Betculator is an independent statistical analysis and educational probability calculator. It is not a bookmaker or gambling operator, does not accept real-money wagers, and makes no guarantee of match outcomes.
+    </div>
+
+    <h2>6. Contact</h2>
+    <p>
+      If you have any questions about this Privacy Policy, please contact Bibinii Tech via the developer contact email listed on the Google Play Store listing or via our GitHub repository.
+    </p>
+  </main>
+</body>
+</html>
