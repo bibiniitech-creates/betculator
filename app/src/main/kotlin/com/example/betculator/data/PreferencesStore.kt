@@ -171,7 +171,8 @@ class PreferencesStore(context: Context) {
      * Optional built-in GitHub raw feed URL for zero-setup multi-user production builds.
      * Example: "https://raw.githubusercontent.com/<YOUR_USERNAME>/<YOUR_REPO>/main/feed/betculator_feed.json"
      */
-    const val DEFAULT_SHARED_FEED_URL = ""
+    const val DEFAULT_SHARED_FEED_URL =
+      "https://raw.githubusercontent.com/bibiniitech-creates/betculator/main/feed/betculator_feed.json"
 
     private const val KEY_SHARED_FEED_URL = "shared_cache_feed_url"
     private const val KEY_FOOTBALL_DATA = "api_football_data_org"
