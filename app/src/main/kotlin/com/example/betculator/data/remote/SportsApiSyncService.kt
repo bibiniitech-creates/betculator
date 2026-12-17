@@ -289,7 +289,7 @@ object SportsApiSyncService {
   ): Result<List<OddsSnapshot>> = withContext(Dispatchers.IO) {
     runCatching {
       val url = "https://api.the-odds-api.com/v4/sports/$sportKey/odds/" +
-        "?apiKey=$apiKey&regions=eu,uk&markets=h2h&oddsFormat=decimal"
+        "?apiKey=$apiKey&regions=eu&markets=h2h&oddsFormat=decimal"
       val arr = getJsonArray(url)
       val snapshots = mutableListOf<OddsSnapshot>()
 

@@ -4,24 +4,34 @@ Betculator Shared Feed Builder (Free-Tier Multi-User Cache + Auto-Calculated Rea
 Runs via GitHub Actions on a schedule so thousands of Betculator Android users download
 ONE cached JSON file instead of hitting third-party sports APIs from user devices.
 
-Automatically computes real-life match factors from live schedules, standings, and injuries:
-  - homeRestDays / awayRestDays (from each team's last finished match date)
-  - homeFixtureSandwich / awayFixtureSandwich (tight turnaround before next fixture)
-  - stakesName (TITLE_RACE / RELEGATION_FIGHT / DERBY_RIVALRY / STANDARD from live table positions)
-  - h2hTrendName (from head-to-head / form dominance)
-  - homeStrikerOut / homePlaymakerOut / homeDefenderOrGkOut (from API-Football /v3/injuries)
+Covers ALL 45 leagues in SeedDataProvider.kt while staying safely within free API tiers:
+  1. football-data.org v4 (10 req/min, unlimited/day):
+       10 flagship competitions (standings, finished results, scheduled fixtures).
+  2. API-Football v3 (100 req/day, 10 req/min):
+       Uses global date-based queries (/fixtures?date=YYYY-MM-DD and /injuries?date=YYYY-MM-DD)
+       filtered locally across all 35 remaining leagues (and fallback for all 45 if FD key is unset),
+       plus rotating /standings refreshes so ALL 45+ leagues take ~10-16 calls/run (~30-48/day max).
+  3. The Odds API v4 (500 credits/month, cost = markets x regions):
+       Uses regions=eu & markets=h2h (1 credit/call), fixture-gated to leagues with kickoffs in
+       the next 48 hours, with per-tier cooldowns and x-requests-remaining safety guards across
+       all 34 mapped leagues (~280-380 credits/month).
 """
 
 import json
 import os
 import time
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 OUT_FILE = Path("feed/betculator_feed.json")
 
-FOOTBALL_DATA_LEAGUES = [
+# ---------------------------------------------------------------------------
+# Complete 45-League Registry (1:1 parity with SeedDataProvider.kt)
+# ---------------------------------------------------------------------------
+
+# 1. football-data.org free tier (10 club leagues)
+FOOTBALL_DATA_LEAGUES: list[tuple[str, str]] = [
     ("PL", "epl"),
     ("ELC", "championship"),
     ("PD", "laliga"),
@@ -34,45 +44,215 @@ FOOTBALL_DATA_LEAGUES = [
     ("BSA", "brasileirao"),
 ]
 
-API_FOOTBALL_LEAGUES = [
-    (570, "gpl"),       # Ghana Premier League
-    (12, "caf_cl"),     # CAF Champions League
-    (332, "npfl"),      # Nigeria NPFL
-    (288, "psl"),       # South Africa PSL
-    (307, "saudi_pro"), # Saudi Pro League
+# 2. API-Football IDs for the 35 leagues NOT on football-data.org free tier
+API_FOOTBALL_PRIMARY_LEAGUES: dict[int, str] = {
+    # Africa (9)
+    570: "gpl",          # Ghana Premier League
+    12: "caf_cl",        # CAF Champions League
+    20: "caf_cc",        # CAF Confederation Cup
+    332: "npfl",         # Nigeria NPFL
+    288: "psl",          # South Africa PSL
+    233: "egy_pl",       # Egyptian Premier League
+    200: "mar_botola",   # Moroccan Botola Pro
+    202: "tun_l1",       # Tunisian Ligue 1
+    186: "alg_l1",       # Algerian Ligue 1
+    # Europe not on football-data.org (17)
+    41: "league_one",    # English League One
+    141: "laliga2",      # LaLiga 2
+    136: "serieb",       # Serie B
+    79: "bundesliga2",   # 2. Bundesliga
+    62: "ligue2",        # Ligue 2
+    144: "bel_pro",      # Belgian Pro League
+    179: "sco_prem",     # Scottish Premiership
+    203: "tur_super",    # Turkish Super Lig
+    207: "sui_super",    # Swiss Super League
+    218: "aut_bund",     # Austrian Bundesliga
+    119: "den_super",    # Danish Superliga
+    103: "nor_elite",    # Norwegian Eliteserien
+    113: "swe_allsv",    # Swedish Allsvenskan
+    197: "gre_super",    # Greek Super League
+    106: "pol_eks",      # Polish Ekstraklasa
+    3: "uel",            # UEFA Europa League
+    848: "uecl",         # UEFA Conference League
+    # Americas not on football-data.org (5)
+    128: "arg_primera",  # Argentine Primera
+    13: "libertadores",  # Copa Libertadores
+    253: "mls",          # MLS
+    262: "ligamx",       # Liga MX
+    239: "col_primera",  # Colombia Primera A
+    # Asia & Oceania (4)
+    307: "saudi_pro",    # Saudi Pro League
+    98: "j1_league",     # J1 League
+    292: "k_league1",    # K League 1
+    188: "a_league",     # A-League Men
+}
+
+# Fallback API-Football IDs for the 10 football-data.org leagues (used if FOOTBALL_DATA_API_KEY is unset)
+API_FOOTBALL_FD_FALLBACK_LEAGUES: dict[int, str] = {
+    39: "epl",
+    40: "championship",
+    140: "laliga",
+    135: "seriea",
+    78: "bundesliga",
+    61: "ligue1",
+    88: "eredivisie",
+    94: "primeira",
+    2: "ucl",
+    71: "brasileirao",
+}
+
+# Calendar-year leagues (season == current UTC year; others use Europe/Africa split year)
+CALENDAR_YEAR_LEAGUES = {
+    "brasileirao",
+    "arg_primera",
+    "libertadores",
+    "mls",
+    "col_primera",
+    "nor_elite",
+    "swe_allsv",
+    "j1_league",
+    "k_league1",
+}
+
+CONTINENTAL_LEAGUES = {"caf_cl", "caf_cc", "ucl", "uel", "uecl", "libertadores"}
+
+# Default Elo / goal baselines for newly seen API-Football clubs before their league's standings rotate in
+LEAGUE_BASELINE_DEFAULTS: dict[str, tuple[float, float, float, float, float]] = {
+    # league_id: (base_elo, home_gf, home_ga, away_gf, away_ga)
+    "gpl": (1570.0, 1.54, 0.78, 0.85, 1.24),
+    "npfl": (1575.0, 1.58, 0.70, 0.80, 1.24),
+    "caf_cl": (1700.0, 1.62, 0.82, 0.96, 1.20),
+    "caf_cc": (1650.0, 1.58, 0.80, 0.94, 1.18),
+    "psl": (1625.0, 1.38, 0.94, 0.96, 1.18),
+    "egy_pl": (1630.0, 1.42, 1.02, 0.98, 1.22),
+    "mar_botola": (1635.0, 1.36, 0.88, 0.92, 1.16),
+    "tun_l1": (1630.0, 1.34, 0.82, 0.88, 1.12),
+    "alg_l1": (1630.0, 1.44, 0.76, 0.86, 1.14),
+    "saudi_pro": (1735.0, 1.72, 1.26, 1.28, 1.50),
+    "uel": (1760.0, 1.60, 1.20, 1.22, 1.44),
+    "uecl": (1685.0, 1.64, 1.16, 1.18, 1.42),
+    "libertadores": (1715.0, 1.66, 0.88, 0.98, 1.32),
+    "mls": (1700.0, 1.78, 1.24, 1.28, 1.58),
+    "ligamx": (1710.0, 1.62, 1.14, 1.16, 1.44),
+    "arg_primera": (1710.0, 1.32, 0.90, 0.92, 1.18),
+    "col_primera": (1650.0, 1.44, 0.88, 0.92, 1.22),
+    "a_league": (1620.0, 1.84, 1.42, 1.44, 1.70),
+}
+
+# 3. The Odds API (all 34 mapped leagues, tiered for 500 credits/month budget)
+# Tuple: (sport_key, league_id, tier) -> tier 1 refreshes every 11h on matchdays, tier 2 every 22h
+ODDS_API_SPORTS: list[tuple[str, str, int]] = [
+    # Tier 1 (8 flagship leagues)
+    ("soccer_epl", "epl", 1),
+    ("soccer_spain_la_liga", "laliga", 1),
+    ("soccer_italy_serie_a", "seriea", 1),
+    ("soccer_germany_bundesliga", "bundesliga", 1),
+    ("soccer_france_ligue_one", "ligue1", 1),
+    ("soccer_uefa_champs_league", "ucl", 1),
+    ("soccer_uefa_europa_league", "uel", 1),
+    ("soccer_efl_champ", "championship", 1),
+    # Tier 2 (26 remaining mapped leagues)
+    ("soccer_uefa_europa_conference_league", "uecl", 2),
+    ("soccer_netherlands_eredivisie", "eredivisie", 2),
+    ("soccer_portugal_primeira_liga", "primeira", 2),
+    ("soccer_england_league1", "league_one", 2),
+    ("soccer_spain_segunda_division", "laliga2", 2),
+    ("soccer_italy_serie_b", "serieb", 2),
+    ("soccer_germany_bundesliga2", "bundesliga2", 2),
+    ("soccer_france_ligue_two", "ligue2", 2),
+    ("soccer_belgium_first_div", "bel_pro", 2),
+    ("soccer_spl", "sco_prem", 2),
+    ("soccer_turkey_super_league", "tur_super", 2),
+    ("soccer_switzerland_superleague", "sui_super", 2),
+    ("soccer_austria_bundesliga", "aut_bund", 2),
+    ("soccer_denmark_superliga", "den_super", 2),
+    ("soccer_norway_eliteserien", "nor_elite", 2),
+    ("soccer_sweden_allsvenskan", "swe_allsv", 2),
+    ("soccer_greece_super_league", "gre_super", 2),
+    ("soccer_poland_ekstraklasa", "pol_eks", 2),
+    ("soccer_brazil_campeonato", "brasileirao", 2),
+    ("soccer_argentina_primera_division", "arg_primera", 2),
+    ("soccer_conmebol_copa_libertadores", "libertadores", 2),
+    ("soccer_usa_mls", "mls", 2),
+    ("soccer_mexico_ligamx", "ligamx", 2),
+    ("soccer_japan_j_league", "j1_league", 2),
+    ("soccer_korea_kleague1", "k_league1", 2),
+    ("soccer_australia_aleague", "a_league", 2),
 ]
 
-ODDS_API_SPORTS = [
-    ("soccer_epl", "epl"),
-    ("soccer_spain_la_liga", "laliga"),
-    ("soccer_italy_serie_a", "seriea"),
-    ("soccer_germany_bundesliga", "bundesliga"),
-    ("soccer_uefa_champs_league", "ucl"),
-]
-
-DERBY_PAIRS = [
+# Rivalry pairs aligned with AutoContextResolver.kt
+DERBY_PAIRS: list[tuple[str, str]] = [
     ("kotoko", "hearts"),
     ("arsenal", "chelsea"),
     ("arsenal", "tottenham"),
+    ("chelsea", "tottenham"),
     ("manchester city", "manchester united"),
+    ("liverpool", "manchester united"),
     ("barcelona", "real madrid"),
+    ("real madrid", "atlético"),
+    ("real madrid", "atletico"),
     ("inter", "milan"),
+    ("inter", "juventus"),
     ("bayern", "dortmund"),
     ("paris saint-germain", "marseille"),
     ("psv", "ajax"),
+    ("ajax", "feyenoord"),
     ("sporting", "benfica"),
+    ("benfica", "porto"),
     ("celtic", "rangers"),
+    ("galatasaray", "fenerbahçe"),
+    ("galatasaray", "fenerbahce"),
+    ("galatasaray", "beşiktaş"),
+    ("galatasaray", "besiktas"),
+    ("fenerbahçe", "beşiktaş"),
+    ("fenerbahce", "besiktas"),
+    ("olympiacos", "panathinaikos"),
+    ("olympiacos", "aek"),
     ("al ahly", "zamalek"),
+    ("raja", "wydad"),
+    ("raja", "far"),
     ("pirates", "chiefs"),
+    ("mc alger", "belouizdad"),
+    ("club africain", "espérance"),
+    ("club africain", "esperance"),
+    ("river plate", "boca juniors"),
+    ("flamengo", "botafogo"),
     ("flamengo", "palmeiras"),
+    ("américa", "cruz azul"),
+    ("america", "cruz azul"),
+    ("nacional", "millonarios"),
     ("hilal", "nassr"),
+    ("hilal", "ittihad"),
+    ("ulsan", "pohang"),
+    ("melbourne", "sydney"),
 ]
+
+# Quota & pacing knobs
+FD_BATCH_SLEEP_SECONDS = 18.5        # 3 calls / 18.5s = 9.7 req/min (< 10 req/min limit)
+APIF_CALL_SLEEP_SECONDS = 6.3        # 1 call / 6.3s = 9.5 req/min (< 10 req/min limit)
+APIF_UPCOMING_DAYS = 7               # today .. today+6 (7 calls across ALL leagues)
+APIF_STANDINGS_BATCH_SIZE = 6        # Rotate 6 leagues/run -> all 35 refreshed every ~2-3 days
+APIF_MIN_REMAINING_FOR_EXTRAS = 25   # Reserve buffer out of 100/day for core fixtures
+MAX_FIXTURES_PER_LEAGUE = 12         # Keep shared JSON compact for mobile clients
+ODDS_LOOKAHEAD_HOURS = 48            # Only pull odds if league has a match within 48h
+ODDS_TIER1_COOLDOWN_HOURS = 11       # Tier 1 refreshed up to ~2x/matchday
+ODDS_TIER2_COOLDOWN_HOURS = 22       # Tier 2 refreshed at most 1x/matchday
+ODDS_TIER2_MIN_REMAINING = 60        # Pause Tier 2 if monthly remaining <= 60 credits
+ODDS_HARD_STOP_REMAINING = 15        # Stop all Odds API calls if monthly remaining <= 15
+RECENT_RESULTS_RETENTION_DAYS = 7    # Keep finished results for 7 days for auto-settle
+
+
+def http_get_json_with_headers(url: str, headers: dict | None = None) -> tuple[object, dict[str, str]]:
+    req = urllib.request.Request(url, headers={"Accept": "application/json", **(headers or {})})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        resp_headers = {k.lower(): v for k, v in resp.headers.items()}
+        payload = json.loads(resp.read().decode("utf-8"))
+        return payload, resp_headers
 
 
 def http_get_json(url: str, headers: dict | None = None):
-    req = urllib.request.Request(url, headers={"Accept": "application/json", **(headers or {})})
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    payload, _ = http_get_json_with_headers(url, headers)
+    return payload
 
 
 def load_previous_feed() -> dict:
@@ -81,20 +261,35 @@ def load_previous_feed() -> dict:
             return json.loads(OUT_FILE.read_text(encoding="utf-8"))
         except Exception:
             pass
-    return {"teams": [], "fixtures": []}
+    return {"teams": [], "fixtures": [], "recentResults": [], "meta": {}}
 
 
 def normalize_name(name: str) -> str:
-    return name.lower().replace(" fc", "").replace(" cf", "").replace(" sc", "").strip()
+    cleaned = name.lower()
+    for token in (" fc", " cf", " sc", " ac", " afc", " sfc", " fk", " sk", " if", " bk", " ud", " cd", " ca"):
+        cleaned = cleaned.replace(token, "")
+    return " ".join(cleaned.replace("-", " ").split()).strip()
 
 
 def parse_iso_utc(date_str: str) -> datetime | None:
     if not date_str:
         return None
     try:
-        return datetime.fromisoformat(date_str.replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
     except Exception:
         return None
+
+
+def parse_int_header(headers: dict[str, str], *keys: str) -> int | None:
+    for key in keys:
+        raw = headers.get(key.lower())
+        if raw is not None:
+            try:
+                return int(float(raw))
+            except ValueError:
+                continue
+    return None
 
 
 def is_derby(home_name: str, away_name: str) -> bool:
@@ -120,8 +315,45 @@ def compute_rest_days(team_id: str, kickoff_dt: datetime | None, last_played_map
     return max(2, min(10, delta))
 
 
-def fetch_api_football_injuries(apif_key: str, fixture_api_id: int, home_api_id: int, away_api_id: int) -> dict:
-    flags = {
+def season_for_league(league_id: str, now_utc: datetime) -> int:
+    if league_id in CALENDAR_YEAR_LEAGUES:
+        return now_utc.year
+    # Most European & African leagues run Aug -> May (e.g. 2026-27 season uses season=2026)
+    return now_utc.year if now_utc.month >= 7 else now_utc.year - 1
+
+
+def default_team_profile(team_id: str, name: str, league_id: str) -> dict:
+    base_elo, hgf, hga, agf, aga = LEAGUE_BASELINE_DEFAULTS.get(
+        league_id, (1650.0, 1.52, 1.05, 1.08, 1.32)
+    )
+    short_name = "".join(c for c in name if c.isalpha())[:3].upper() or "CLB"
+    return {
+        "id": team_id,
+        "name": name,
+        "shortName": short_name,
+        "leagueId": league_id,
+        "eloRating": base_elo,
+        "homeGf": hgf,
+        "homeGa": hga,
+        "awayGf": agf,
+        "awayGa": aga,
+        "matchesPlayed": 12,
+        "formLast5": "WDWLD",
+    }
+
+
+def apply_injury_role(flags: dict[str, bool], prefix: str, position: str) -> None:
+    pos = position.lower()
+    if "attack" in pos or "forward" in pos or "striker" in pos or "wing" in pos:
+        flags[f"{prefix}StrikerOut"] = True
+    elif "midfield" in pos:
+        flags[f"{prefix}PlaymakerOut"] = True
+    elif "defend" in pos or "goal" in pos:
+        flags[f"{prefix}DefenderOrGkOut"] = True
+
+
+def empty_injury_flags() -> dict[str, bool]:
+    return {
         "homeStrikerOut": False,
         "homePlaymakerOut": False,
         "homeDefenderOrGkOut": False,
@@ -129,58 +361,194 @@ def fetch_api_football_injuries(apif_key: str, fixture_api_id: int, home_api_id:
         "awayPlaymakerOut": False,
         "awayDefenderOrGkOut": False,
     }
-    try:
-        resp = http_get_json(
-            f"https://v3.football.api-sports.io/injuries?fixture={fixture_api_id}",
-            {"x-apisports-key": apif_key},
-        )
-        for item in resp.get("response", []):
-            tid = item.get("team", {}).get("id")
-            reason = (item.get("player", {}).get("type") or "").lower()
-            if "missing" not in reason and "questionable" not in reason:
+
+
+def merge_prev_odds(prev_f: dict) -> dict:
+    return {
+        "homeOdds": prev_f.get("homeOdds"),
+        "drawOdds": prev_f.get("drawOdds"),
+        "awayOdds": prev_f.get("awayOdds"),
+        "over25Odds": prev_f.get("over25Odds"),
+        "under25Odds": prev_f.get("under25Odds"),
+        "bttsYesOdds": prev_f.get("bttsYesOdds"),
+        "bttsNoOdds": prev_f.get("bttsNoOdds"),
+        "openingHomeOdds": prev_f.get("openingHomeOdds"),
+        "openingDrawOdds": prev_f.get("openingDrawOdds"),
+        "openingAwayOdds": prev_f.get("openingAwayOdds"),
+    }
+
+
+def extract_apif_error(resp: object) -> str | None:
+    if not isinstance(resp, dict):
+        return "Unexpected non-object payload"
+    errors = resp.get("errors")
+    if not errors:
+        return None
+    if isinstance(errors, dict):
+        return "; ".join(f"{k}: {v}" for k, v in errors.items())
+    if isinstance(errors, list):
+        return "; ".join(str(e) for e in errors)
+    return str(errors)
+
+
+def fetch_apif_standings_batch(
+    apif_key: str,
+    headers: dict[str, str],
+    league_entries: list[tuple[int, str]],
+    now_utc: datetime,
+    teams_by_id: dict[str, dict],
+    pos_by_team: dict[str, int],
+    table_size_by_league: dict[str, int],
+    apif_state: dict,
+) -> None:
+    """Refreshes standings for a rotating slice of API-Football leagues to keep Elo & GF/GA real."""
+    for api_id, league_id in league_entries:
+        if apif_state["remaining"] is not None and apif_state["remaining"] <= APIF_MIN_REMAINING_FOR_EXTRAS:
+            print(f"[INFO] API-Football daily buffer reached ({apif_state['remaining']} left); stopping standings rotation.")
+            break
+        season = season_for_league(league_id, now_utc)
+        try:
+            resp, rheaders = http_get_json_with_headers(
+                f"https://v3.football.api-sports.io/standings?league={api_id}&season={season}",
+                headers,
+            )
+            apif_state["calls"] += 1
+            rem = parse_int_header(rheaders, "x-ratelimit-requests-remaining")
+            if rem is not None:
+                apif_state["remaining"] = rem
+            err = extract_apif_error(resp)
+            if err:
+                print(f"[WARN] API-Football standings league={api_id} ({league_id}) error: {err}")
+                time.sleep(APIF_CALL_SLEEP_SECONDS)
                 continue
-            # API-Football injury payload includes player name/reason; use position if present
-            pos = (item.get("player", {}).get("position") or "").lower()
-            prefix = "home" if tid == home_api_id else ("away" if tid == away_api_id else None)
-            if not prefix:
+
+            blocks = resp.get("response", []) if isinstance(resp, dict) else []
+            if not blocks:
+                time.sleep(APIF_CALL_SLEEP_SECONDS)
                 continue
-            if "attack" in pos or "forward" in pos or "striker" in pos:
-                flags[f"{prefix}StrikerOut"] = True
-            elif "midfield" in pos:
-                flags[f"{prefix}PlaymakerOut"] = True
-            elif "defend" in pos or "goal" in pos:
-                flags[f"{prefix}DefenderOrGkOut"] = True
-    except Exception:
-        pass
-    return flags
+            groups = blocks[0].get("league", {}).get("standings", [])
+            # Flatten tables (handles single-table leagues and multi-group cups like CAF CL / MLS)
+            rows = [row for group in groups if isinstance(group, list) for row in group]
+            if not rows:
+                time.sleep(APIF_CALL_SLEEP_SECONDS)
+                continue
+
+            table_size = max(len(g) for g in groups if isinstance(g, list))
+            table_size_by_league[league_id] = table_size
+            for row in rows:
+                t = row.get("team", {})
+                rid = t.get("id")
+                if rid is None:
+                    continue
+                all_s = row.get("all", {}) or {}
+                home_s = row.get("home", {}) or {}
+                away_s = row.get("away", {}) or {}
+
+                played = max(1, int(all_s.get("played") or 1))
+                points = int(row.get("points") or played)
+                ppg = points / played
+
+                tot_gf = float((all_s.get("goals") or {}).get("for") or played) / played
+                tot_ga = float((all_s.get("goals") or {}).get("against") or played) / played
+
+                hp = int(home_s.get("played") or 0)
+                ap = int(away_s.get("played") or 0)
+                hgf = (float((home_s.get("goals") or {}).get("for") or 0) / hp) if hp > 0 else (tot_gf * 1.12)
+                hga = (float((home_s.get("goals") or {}).get("against") or 0) / hp) if hp > 0 else (tot_ga * 0.90)
+                agf = (float((away_s.get("goals") or {}).get("for") or 0) / ap) if ap > 0 else (tot_gf * 0.88)
+                aga = (float((away_s.get("goals") or {}).get("against") or 0) / ap) if ap > 0 else (tot_ga * 1.10)
+
+                tid = f"{league_id}_apif_{rid}"
+                pos_by_team[tid] = int(row.get("rank") or 10)
+                base_elo = LEAGUE_BASELINE_DEFAULTS.get(league_id, (1650.0, 1.5, 1.0, 1.0, 1.3))[0]
+                # Center Elo around league strength so cross-league ratings stay realistic
+                est_elo = round(max(1420.0, min(2020.0, (base_elo - 160.0) + ppg * 155.0)), 1)
+                form = (row.get("form") or "WDLWD").replace(",", "")[-5:] or "WDLWD"
+                name = t.get("name", f"Team {rid}")
+                teams_by_id[tid] = {
+                    "id": tid,
+                    "name": name,
+                    "shortName": "".join(c for c in name if c.isalpha())[:3].upper() or "CLB",
+                    "leagueId": league_id,
+                    "eloRating": est_elo,
+                    "homeGf": round(max(0.3, min(3.8, hgf)), 2),
+                    "homeGa": round(max(0.3, min(3.5, hga)), 2),
+                    "awayGf": round(max(0.3, min(3.5, agf)), 2),
+                    "awayGa": round(max(0.3, min(3.8, aga)), 2),
+                    "matchesPlayed": played,
+                    "formLast5": form,
+                }
+            time.sleep(APIF_CALL_SLEEP_SECONDS)
+        except Exception as exc:
+            print(f"[WARN] API-Football standings {api_id} ({league_id}) skipped: {exc}")
+            time.sleep(APIF_CALL_SLEEP_SECONDS)
 
 
 def main():
+    now_utc = datetime.now(timezone.utc)
     fd_key = os.environ.get("FOOTBALL_DATA_API_KEY", "").strip()
     apif_key = os.environ.get("API_FOOTBALL_KEY", "").strip()
     odds_key = os.environ.get("THE_ODDS_API_KEY", "").strip()
 
     prev = load_previous_feed()
-    prev_fixtures = {f["id"]: f for f in prev.get("fixtures", []) if "id" in f}
+    prev_meta = prev.get("meta", {}) if isinstance(prev.get("meta"), dict) else {}
+    prev_teams = {t["id"]: t for t in prev.get("teams", []) if isinstance(t, dict) and "id" in t}
+    prev_fixtures = {f["id"]: f for f in prev.get("fixtures", []) if isinstance(f, dict) and "id" in f}
 
-    teams_by_id: dict[str, dict] = {}
-    fixtures_by_id: dict[str, dict] = {}
+    # Retain recent finished results from previous runs (last 7 days) so auto-settle never misses a match
+    retention_cutoff = now_utc - timedelta(days=RECENT_RESULTS_RETENTION_DAYS)
     recent_results_by_id: dict[str, dict] = {}
-    last_played_by_team: dict[str, datetime] = {}
+    for r in prev.get("recentResults", []):
+        if not isinstance(r, dict) or "fixtureId" not in r:
+            continue
+        rdt = parse_iso_utc(r.get("utcDate", ""))
+        if rdt is None or rdt >= retention_cutoff:
+            recent_results_by_id[r["fixtureId"]] = r
 
-    # 1. football-data.org (standings + recent finished dates + scheduled matches)
+    # Seed teams_by_id with cached API-Football team ratings so rotating standings persist across runs
+    teams_by_id: dict[str, dict] = {
+        tid: t for tid, t in prev_teams.items() if "_apif_" in tid
+    }
+    fixtures_by_id: dict[str, dict] = {}
+    last_played_by_team: dict[str, datetime] = {}
+    pos_by_team: dict[str, int] = {
+        k: int(v) for k, v in (prev_meta.get("teamPositions") or {}).items()
+    }
+    table_size_by_league: dict[str, int] = {
+        k: int(v) for k, v in (prev_meta.get("tableSizes") or {}).items()
+    }
+
+    fd_calls = 0
+    apif_state: dict = {"calls": 0, "remaining": None}
+    prev_gen_dt = parse_iso_utc(prev.get("generatedAtUtc", ""))
+    same_month = (
+        prev_gen_dt is not None
+        and prev_gen_dt.year == now_utc.year
+        and prev_gen_dt.month == now_utc.month
+    )
+    odds_state: dict = {
+        "calls": 0,
+        "remaining": prev_meta.get("oddsApiRemaining") if same_month else None,
+    }
+    fd_synced_leagues: set[str] = set()
+    apif_fixture_dates_ok = 0
+
+    # -----------------------------------------------------------------------
+    # 1. football-data.org (10 flagship leagues: standings + finished + scheduled)
+    # -----------------------------------------------------------------------
     if fd_key:
         headers = {"X-Auth-Token": fd_key}
-        for code, league_id in FOOTBALL_DATA_LEAGUES:
+        for idx, (code, league_id) in enumerate(FOOTBALL_DATA_LEAGUES):
             try:
                 standings = http_get_json(
                     f"https://api.football-data.org/v4/competitions/{code}/standings",
                     headers,
                 )
+                fd_calls += 1
                 tables = {s.get("type"): s.get("table", []) for s in standings.get("standings", [])}
                 total_table = tables.get("TOTAL", [])
                 table_size = len(total_table)
-                pos_by_team: dict[str, int] = {}
+                table_size_by_league[league_id] = table_size
 
                 home_map = {
                     r["team"]["id"]: (
@@ -221,11 +589,11 @@ def main():
                         "formLast5": (row.get("form") or "WDLWD").replace(",", "")[-5:],
                     }
 
-                # Recent finished matches to compute REAL rest days per club AND auto-settle logs
                 finished = http_get_json(
                     f"https://api.football-data.org/v4/competitions/{code}/matches?status=FINISHED",
                     headers,
                 )
+                fd_calls += 1
                 for fm in finished.get("matches", [])[-30:]:
                     fdt = parse_iso_utc(fm.get("utcDate", ""))
                     if fdt:
@@ -252,8 +620,8 @@ def main():
                     f"https://api.football-data.org/v4/competitions/{code}/matches?status=SCHEDULED",
                     headers,
                 )
-                scheduled_list = matches.get("matches", [])[:12]
-                # Track next-match spacing to auto-detect fixture sandwiches
+                fd_calls += 1
+                scheduled_list = matches.get("matches", [])[:MAX_FIXTURES_PER_LEAGUE]
                 team_sched_dates: dict[str, list[datetime]] = {}
                 for m in scheduled_list:
                     mdt = parse_iso_utc(m.get("utcDate", ""))
@@ -291,135 +659,343 @@ def main():
                         "awayTeamId": aid,
                         "utcDate": m.get("utcDate", ""),
                         "matchdayLabel": f"{code} • MD {m.get('matchday', '')}".strip(),
-                        "homeOdds": prev_f.get("homeOdds"),
-                        "drawOdds": prev_f.get("drawOdds"),
-                        "awayOdds": prev_f.get("awayOdds"),
-                        "openingHomeOdds": prev_f.get("openingHomeOdds"),
-                        "openingDrawOdds": prev_f.get("openingDrawOdds"),
-                        "openingAwayOdds": prev_f.get("openingAwayOdds"),
+                        **merge_prev_odds(prev_f),
                         "stakesName": stakes,
                         "homeRestDays": h_rest,
                         "awayRestDays": a_rest,
                         "homeFixtureSandwich": h_sandwich,
                         "awayFixtureSandwich": a_sandwich,
-                        "awayLongTravel": code == "CL",
+                        "awayLongTravel": league_id in CONTINENTAL_LEAGUES,
                         "h2hTrendName": h2h,
                         "strictReferee": stakes == "DERBY_RIVALRY",
+                        **empty_injury_flags(),
                         "researchNote": f"Auto factors: Rest {h_rest}d vs {a_rest}d • {stakes.replace('_', ' ').title()}",
                     }
-                time.sleep(12.5)  # Respect 10 req/min free pace limit (3 calls per league)
+                fd_synced_leagues.add(league_id)
+                if idx < len(FOOTBALL_DATA_LEAGUES) - 1:
+                    time.sleep(FD_BATCH_SLEEP_SECONDS)
             except Exception as exc:
                 print(f"[WARN] football-data.org {code} skipped: {exc}")
+                time.sleep(FD_BATCH_SLEEP_SECONDS)
 
-    # 2. API-Football (Ghana PL, CAF CL, NPFL, PSL, Saudi Pro + Auto Injuries)
+        # Carry forward non-expired fixtures/teams for any FD league that temporarily failed
+        fd_failed_leagues = {lid for _, lid in FOOTBALL_DATA_LEAGUES} - fd_synced_leagues
+        if fd_failed_leagues:
+            for fid, pf in prev_fixtures.items():
+                if pf.get("leagueId") in fd_failed_leagues:
+                    pdt = parse_iso_utc(pf.get("utcDate", ""))
+                    if pdt is None or pdt >= now_utc - timedelta(hours=2):
+                        fixtures_by_id[fid] = pf
+                        for tid in (pf.get("homeTeamId"), pf.get("awayTeamId")):
+                            if tid and tid in prev_teams:
+                                teams_by_id.setdefault(tid, prev_teams[tid])
+
+    # -----------------------------------------------------------------------
+    # 2. API-Football (date-based global batch across ALL 35 remaining leagues
+    #    + global injuries for ALL 45 leagues + rotating standings)
+    # -----------------------------------------------------------------------
+    apif_rotation_cursor = int(prev_meta.get("apifStandingsCursor", 0) or 0)
     if apif_key:
         headers = {"x-apisports-key": apif_key}
-        injury_calls = 0
-        for api_id, league_id in API_FOOTBALL_LEAGUES:
+        # Only pull the 35 non-FD leagues when football-data.org is active; otherwise cover all 45
+        target_apif_leagues = dict(API_FOOTBALL_PRIMARY_LEAGUES)
+        if not fd_key:
+            target_apif_leagues.update(API_FOOTBALL_FD_FALLBACK_LEAGUES)
+
+        # 2a. Global fixtures by date: yesterday (for auto-settle & rest days) + next 7 days (8 calls total!)
+        apif_raw_upcoming: list[tuple[str, int, dict]] = []
+        dates_to_fetch = [
+            (now_utc + timedelta(days=offset)).strftime("%Y-%m-%d")
+            for offset in range(-1, APIF_UPCOMING_DAYS)
+        ]
+
+        for d_idx, date_str in enumerate(dates_to_fetch):
+            if apif_state["remaining"] is not None and apif_state["remaining"] <= 2:
+                print("[WARN] API-Football daily quota nearly exhausted; stopping fixture date scan.")
+                break
             try:
-                data = http_get_json(
-                    f"https://v3.football.api-sports.io/fixtures?league={api_id}&next=8",
+                resp, rheaders = http_get_json_with_headers(
+                    f"https://v3.football.api-sports.io/fixtures?date={date_str}",
                     headers,
                 )
-                for item in data.get("response", []):
-                    fx = item["fixture"]
-                    lg = item["league"]
-                    home = item["teams"]["home"]
-                    away = item["teams"]["away"]
+                apif_state["calls"] += 1
+                rem = parse_int_header(rheaders, "x-ratelimit-requests-remaining")
+                if rem is not None:
+                    apif_state["remaining"] = rem
+                err = extract_apif_error(resp)
+                if err:
+                    print(f"[WARN] API-Football fixtures date={date_str} error: {err}")
+                    time.sleep(APIF_CALL_SLEEP_SECONDS)
+                    continue
+
+                for item in resp.get("response", []):
+                    lg = item.get("league", {})
+                    api_id = lg.get("id")
+                    league_id = target_apif_leagues.get(api_id)
+                    if not league_id:
+                        continue
+                    fx = item.get("fixture", {})
+                    status_short = (fx.get("status") or {}).get("short", "")
+                    goals = item.get("goals") or {}
+                    teams_obj = item.get("teams") or {}
+                    home = teams_obj.get("home") or {}
+                    away = teams_obj.get("away") or {}
+                    if not home.get("id") or not away.get("id"):
+                        continue
+
                     hid = f"{league_id}_apif_{home['id']}"
                     aid = f"{league_id}_apif_{away['id']}"
-                    for tid, tinfo in ((hid, home), (aid, away)):
-                        teams_by_id.setdefault(
-                            tid,
-                            {
-                                "id": tid,
-                                "name": tinfo["name"],
-                                "shortName": "".join(c for c in tinfo["name"] if c.isalpha())[:3].upper() or "CLB",
+                    fdt = parse_iso_utc(fx.get("date", ""))
+
+                    if status_short in ("FT", "AET", "PEN"):
+                        if fdt:
+                            for tid in (hid, aid):
+                                if tid not in last_played_by_team or fdt > last_played_by_team[tid]:
+                                    last_played_by_team[tid] = fdt
+                        hg, ag = goals.get("home"), goals.get("away")
+                        if hg is not None and ag is not None:
+                            rfid = f"apif_{api_id}_{fx['id']}"
+                            recent_results_by_id[rfid] = {
+                                "fixtureId": rfid,
                                 "leagueId": league_id,
-                                "eloRating": 1570.0 if league_id in ("gpl", "npfl") else 1690.0,
-                                "homeGf": 1.58,
-                                "homeGa": 0.78,
-                                "awayGf": 0.92,
-                                "awayGa": 1.24,
-                                "matchesPlayed": 14,
-                                "formLast5": "WDWLD",
-                            },
-                        )
+                                "homeTeamName": home.get("name", ""),
+                                "awayTeamName": away.get("name", ""),
+                                "homeGoals": int(hg),
+                                "awayGoals": int(ag),
+                                "utcDate": fx.get("date", ""),
+                            }
+                    elif status_short in ("NS", "TBD"):
+                        apif_raw_upcoming.append((league_id, api_id, item))
 
-                    # Pull live injury flags for up to 15 upcoming fixtures per run to stay well under 100/day
-                    inj_flags = {
-                        "homeStrikerOut": False,
-                        "homePlaymakerOut": False,
-                        "homeDefenderOrGkOut": False,
-                        "awayStrikerOut": False,
-                        "awayPlaymakerOut": False,
-                        "awayDefenderOrGkOut": False,
-                    }
-                    if injury_calls < 15:
-                        inj_flags = fetch_api_football_injuries(apif_key, fx["id"], home["id"], away["id"])
-                        injury_calls += 1
-
-                    stakes = "DERBY_RIVALRY" if is_derby(home["name"], away["name"]) else "STANDARD"
-                    fid = f"apif_{api_id}_{fx['id']}"
-                    prev_f = prev_fixtures.get(fid, {})
-                    fixtures_by_id[fid] = {
-                        "id": fid,
-                        "leagueId": league_id,
-                        "homeTeamId": hid,
-                        "awayTeamId": aid,
-                        "utcDate": fx.get("date", ""),
-                        "matchdayLabel": lg.get("round", "Live Fixture"),
-                        "homeOdds": prev_f.get("homeOdds"),
-                        "drawOdds": prev_f.get("drawOdds"),
-                        "awayOdds": prev_f.get("awayOdds"),
-                        "openingHomeOdds": prev_f.get("openingHomeOdds"),
-                        "openingDrawOdds": prev_f.get("openingDrawOdds"),
-                        "openingAwayOdds": prev_f.get("openingAwayOdds"),
-                        "stakesName": stakes,
-                        "homeRestDays": 6,
-                        "awayRestDays": 6,
-                        "awayLongTravel": league_id == "caf_cl",
-                        "h2hTrendName": "BALANCED",
-                        "strictReferee": stakes == "DERBY_RIVALRY",
-                        **inj_flags,
-                        "researchNote": "Auto-synced fixtures & injury checks via API-Football",
-                    }
-                # Fetch last 8 finished fixtures per API-Football league for auto-settle
-                last_data = http_get_json(
-                    f"https://v3.football.api-sports.io/fixtures?league={api_id}&last=8",
-                    headers,
-                )
-                for item in last_data.get("response", []):
-                    fx = item.get("fixture", {})
-                    goals = item.get("goals", {})
-                    hg = goals.get("home")
-                    ag = goals.get("away")
-                    status_short = fx.get("status", {}).get("short", "")
-                    if hg is not None and ag is not None and status_short in ("FT", "AET", "PEN"):
-                        rfid = f"apif_{api_id}_{fx['id']}"
-                        recent_results_by_id[rfid] = {
-                            "fixtureId": rfid,
-                            "leagueId": league_id,
-                            "homeTeamName": item.get("teams", {}).get("home", {}).get("name", ""),
-                            "awayTeamName": item.get("teams", {}).get("away", {}).get("name", ""),
-                            "homeGoals": int(hg),
-                            "awayGoals": int(ag),
-                            "utcDate": fx.get("date", ""),
-                        }
+                apif_fixture_dates_ok += 1
+                if d_idx < len(dates_to_fetch) - 1:
+                    time.sleep(APIF_CALL_SLEEP_SECONDS)
             except Exception as exc:
-                print(f"[WARN] API-Football {api_id} skipped: {exc}")
+                print(f"[WARN] API-Football date={date_str} skipped: {exc}")
+                time.sleep(APIF_CALL_SLEEP_SECONDS)
 
-    # 3. The Odds API (Attach pre-match 1X2 odds & preserve opening lines for CLV!)
+        # 2b. Rotating standings refresh (~6 leagues per run -> all 35 leagues updated every ~2-3 days)
+        ordered_apif_leagues = list(target_apif_leagues.items())
+        if ordered_apif_leagues:
+            start_i = apif_rotation_cursor % len(ordered_apif_leagues)
+            batch = [
+                ordered_apif_leagues[(start_i + k) % len(ordered_apif_leagues)]
+                for k in range(min(APIF_STANDINGS_BATCH_SIZE, len(ordered_apif_leagues)))
+            ]
+            fetch_apif_standings_batch(
+                apif_key=apif_key,
+                headers=headers,
+                league_entries=batch,
+                now_utc=now_utc,
+                teams_by_id=teams_by_id,
+                pos_by_team=pos_by_team,
+                table_size_by_league=table_size_by_league,
+                apif_state=apif_state,
+            )
+            apif_rotation_cursor = (start_i + len(batch)) % len(ordered_apif_leagues)
+
+        # Build API-Football upcoming fixtures (capped per league, sorted chronologically)
+        apif_raw_upcoming.sort(key=lambda x: x[2].get("fixture", {}).get("date", ""))
+        apif_per_league_counts: dict[str, int] = {}
+        apif_team_sched_dates: dict[str, list[datetime]] = {}
+        selected_apif_upcoming: list[tuple[str, int, dict]] = []
+
+        for league_id, api_id, item in apif_raw_upcoming:
+            cnt = apif_per_league_counts.get(league_id, 0)
+            if cnt >= MAX_FIXTURES_PER_LEAGUE:
+                continue
+            apif_per_league_counts[league_id] = cnt + 1
+            selected_apif_upcoming.append((league_id, api_id, item))
+            mdt = parse_iso_utc(item.get("fixture", {}).get("date", ""))
+            if mdt:
+                for side in ("home", "away"):
+                    tid = f"{league_id}_apif_{item['teams'][side]['id']}"
+                    apif_team_sched_dates.setdefault(tid, []).append(mdt)
+
+        for league_id, api_id, item in selected_apif_upcoming:
+            fx = item["fixture"]
+            lg = item["league"]
+            home = item["teams"]["home"]
+            away = item["teams"]["away"]
+            hid = f"{league_id}_apif_{home['id']}"
+            aid = f"{league_id}_apif_{away['id']}"
+
+            teams_by_id.setdefault(hid, default_team_profile(hid, home["name"], league_id))
+            teams_by_id.setdefault(aid, default_team_profile(aid, away["name"], league_id))
+
+            mdt = parse_iso_utc(fx.get("date", ""))
+            h_rest = compute_rest_days(hid, mdt, last_played_by_team)
+            a_rest = compute_rest_days(aid, mdt, last_played_by_team)
+            h_sandwich = bool(mdt and any(1 <= (d - mdt).days <= 4 for d in apif_team_sched_dates.get(hid, [])))
+            a_sandwich = bool(mdt and any(1 <= (d - mdt).days <= 4 for d in apif_team_sched_dates.get(aid, [])))
+
+            table_size = table_size_by_league.get(league_id, 0)
+            stakes = infer_stakes(home["name"], away["name"], pos_by_team.get(hid), pos_by_team.get(aid), table_size)
+            elo_diff = teams_by_id[hid]["eloRating"] - teams_by_id[aid]["eloRating"]
+            h2h = "HOME_EDGE" if elo_diff >= 120 else ("AWAY_EDGE" if elo_diff <= -120 else "BALANCED")
+
+            fid = f"apif_{api_id}_{fx['id']}"
+            prev_f = prev_fixtures.get(fid, {})
+            fixtures_by_id[fid] = {
+                "id": fid,
+                "leagueId": league_id,
+                "homeTeamId": hid,
+                "awayTeamId": aid,
+                "utcDate": fx.get("date", ""),
+                "matchdayLabel": lg.get("round", "Live Fixture"),
+                **merge_prev_odds(prev_f),
+                "stakesName": stakes,
+                "homeRestDays": h_rest,
+                "awayRestDays": a_rest,
+                "homeFixtureSandwich": h_sandwich,
+                "awayFixtureSandwich": a_sandwich,
+                "awayLongTravel": league_id in CONTINENTAL_LEAGUES,
+                "h2hTrendName": h2h,
+                "strictReferee": stakes == "DERBY_RIVALRY",
+                **empty_injury_flags(),
+                "researchNote": f"Auto factors: Rest {h_rest}d vs {a_rest}d • {stakes.replace('_', ' ').title()}",
+            }
+
+        # If all API-Football date scans failed/errored, preserve non-expired previous API-Football fixtures
+        if apif_fixture_dates_ok == 0:
+            for fid, pf in prev_fixtures.items():
+                if fid.startswith("apif_"):
+                    pdt = parse_iso_utc(pf.get("utcDate", ""))
+                    if pdt is None or pdt >= now_utc - timedelta(hours=2):
+                        fixtures_by_id.setdefault(fid, pf)
+                        for tid in (pf.get("homeTeamId"), pf.get("awayTeamId")):
+                            if tid and tid in prev_teams:
+                                teams_by_id.setdefault(tid, prev_teams[tid])
+
+        # 2c. Global date-based injuries for today & tomorrow (2 calls total, covers ALL 45 leagues!)
+        all_known_apif_ids = set(API_FOOTBALL_PRIMARY_LEAGUES.keys()) | set(API_FOOTBALL_FD_FALLBACK_LEAGUES.keys())
+        injury_dates = [
+            now_utc.strftime("%Y-%m-%d"),
+            (now_utc + timedelta(days=1)).strftime("%Y-%m-%d"),
+        ]
+        if fixtures_by_id and (apif_state["remaining"] is None or apif_state["remaining"] > APIF_MIN_REMAINING_FOR_EXTRAS):
+            # Build fast lookup maps for both exact API-Football fixture IDs and normalized team names (for FD fixtures)
+            apif_fx_lookup: dict[int, dict] = {}
+            team_name_to_fixtures: dict[str, list[tuple[dict, str]]] = {}
+            for fx_entry in fixtures_by_id.values():
+                fid = fx_entry["id"]
+                if fid.startswith("apif_"):
+                    try:
+                        apif_fx_lookup[int(fid.split("_")[-1])] = fx_entry
+                    except ValueError:
+                        pass
+                h_norm = normalize_name(teams_by_id.get(fx_entry["homeTeamId"], {}).get("name", ""))
+                a_norm = normalize_name(teams_by_id.get(fx_entry["awayTeamId"], {}).get("name", ""))
+                if h_norm:
+                    team_name_to_fixtures.setdefault(h_norm, []).append((fx_entry, "home"))
+                if a_norm:
+                    team_name_to_fixtures.setdefault(a_norm, []).append((fx_entry, "away"))
+
+            for inj_date in injury_dates:
+                if apif_state["remaining"] is not None and apif_state["remaining"] <= APIF_MIN_REMAINING_FOR_EXTRAS:
+                    break
+                try:
+                    resp, rheaders = http_get_json_with_headers(
+                        f"https://v3.football.api-sports.io/injuries?date={inj_date}",
+                        headers,
+                    )
+                    apif_state["calls"] += 1
+                    rem = parse_int_header(rheaders, "x-ratelimit-requests-remaining")
+                    if rem is not None:
+                        apif_state["remaining"] = rem
+                    err = extract_apif_error(resp)
+                    if err:
+                        print(f"[WARN] API-Football injuries date={inj_date} error: {err}")
+                        time.sleep(APIF_CALL_SLEEP_SECONDS)
+                        continue
+
+                    for item in resp.get("response", []):
+                        lg_id = (item.get("league") or {}).get("id")
+                        if lg_id not in all_known_apif_ids:
+                            continue
+                        player = item.get("player") or {}
+                        reason = (player.get("type") or "").lower()
+                        if "missing" not in reason and "questionable" not in reason:
+                            continue
+                        pos = player.get("position") or ""
+                        team_obj = item.get("team") or {}
+                        team_api_id = team_obj.get("id")
+                        team_norm = normalize_name(team_obj.get("name") or "")
+                        fx_api_id = (item.get("fixture") or {}).get("id")
+
+                        # Exact match for API-Football fixtures
+                        matched_fx = apif_fx_lookup.get(fx_api_id) if fx_api_id is not None else None
+                        if matched_fx is not None and team_api_id is not None:
+                            if matched_fx["homeTeamId"].endswith(f"_{team_api_id}"):
+                                apply_injury_role(matched_fx, "home", pos)
+                            elif matched_fx["awayTeamId"].endswith(f"_{team_api_id}"):
+                                apply_injury_role(matched_fx, "away", pos)
+                            continue
+
+                        # Normalized team-name fallback for football-data.org fixtures
+                        if team_norm and team_norm in team_name_to_fixtures:
+                            for candidate_fx, side in team_name_to_fixtures[team_norm]:
+                                if candidate_fx.get("utcDate", "").startswith(inj_date):
+                                    apply_injury_role(candidate_fx, side, pos)
+                    time.sleep(APIF_CALL_SLEEP_SECONDS)
+                except Exception as exc:
+                    print(f"[WARN] API-Football injuries date={inj_date} skipped: {exc}")
+                    time.sleep(APIF_CALL_SLEEP_SECONDS)
+
+    # -----------------------------------------------------------------------
+    # 3. The Odds API (all 34 mapped leagues, 1 credit/call via regions=eu,
+    #    fixture-gated to 48h window + per-tier cooldown + quota safety guard)
+    # -----------------------------------------------------------------------
+    odds_last_fetched: dict[str, str] = dict(prev_meta.get("oddsLastFetchedUtc") or {})
     if odds_key and fixtures_by_id:
-        for sport_key, _ in ODDS_API_SPORTS:
+        lookahead_start = now_utc - timedelta(hours=2)
+        lookahead_end = now_utc + timedelta(hours=ODDS_LOOKAHEAD_HOURS)
+
+        active_leagues_48h: set[str] = set()
+        for fx in fixtures_by_id.values():
+            fdt = parse_iso_utc(fx.get("utcDate", ""))
+            if fdt is None or (lookahead_start <= fdt <= lookahead_end):
+                active_leagues_48h.add(fx["leagueId"])
+
+        for sport_key, league_id, tier in ODDS_API_SPORTS:
+            # Skip leagues without imminent fixtures (0 credits spent on off-season/non-matchdays)
+            if league_id not in active_leagues_48h:
+                continue
+
+            # Respect monthly credit safety buffers
+            rem_credits = odds_state["remaining"]
+            if rem_credits is not None:
+                if rem_credits <= ODDS_HARD_STOP_REMAINING:
+                    print(f"[INFO] The Odds API hard buffer reached ({rem_credits} credits left); stopping.")
+                    break
+                if tier > 1 and rem_credits <= ODDS_TIER2_MIN_REMAINING:
+                    continue
+
+            # Respect per-tier refresh cooldowns
+            cooldown_h = ODDS_TIER1_COOLDOWN_HOURS if tier == 1 else ODDS_TIER2_COOLDOWN_HOURS
+            last_dt = parse_iso_utc(odds_last_fetched.get(league_id, ""))
+            if last_dt is not None and (now_utc - last_dt) < timedelta(hours=cooldown_h):
+                continue
+
             try:
-                events = http_get_json(
+                # regions=eu & markets=h2h -> strictly 1 credit per league call!
+                events, rheaders = http_get_json_with_headers(
                     f"https://api.the-odds-api.com/v4/sports/{sport_key}/odds/"
-                    f"?apiKey={odds_key}&regions=eu,uk&markets=h2h&oddsFormat=decimal"
+                    f"?apiKey={odds_key}&regions=eu&markets=h2h&oddsFormat=decimal"
                 )
+                odds_state["calls"] += 1
+                rem = parse_int_header(rheaders, "x-requests-remaining")
+                if rem is not None:
+                    odds_state["remaining"] = rem
+                odds_last_fetched[league_id] = now_utc.isoformat()
+
+                if not isinstance(events, list):
+                    continue
                 for ev in events:
                     h_norm = normalize_name(ev.get("home_team", ""))
                     a_norm = normalize_name(ev.get("away_team", ""))
+                    if not h_norm or not a_norm:
+                        continue
                     h_prices, d_prices, a_prices = [], [], []
                     for bm in ev.get("bookmakers", []):
                         for mk in bm.get("markets", []):
@@ -428,6 +1004,8 @@ def main():
                             for out in mk.get("outcomes", []):
                                 on = normalize_name(out.get("name", ""))
                                 price = out.get("price", 0.0)
+                                if price <= 1.01:
+                                    continue
                                 if on == h_norm:
                                     h_prices.append(price)
                                 elif on == a_norm:
@@ -440,9 +1018,11 @@ def main():
                     avg_d = round(sum(d_prices) / len(d_prices), 2)
                     avg_a = round(sum(a_prices) / len(a_prices), 2)
                     for fx in fixtures_by_id.values():
+                        if fx["leagueId"] != league_id:
+                            continue
                         ht = normalize_name(teams_by_id.get(fx["homeTeamId"], {}).get("name", ""))
                         at = normalize_name(teams_by_id.get(fx["awayTeamId"], {}).get("name", ""))
-                        if (ht in h_norm or h_norm in ht) and (at in a_norm or a_norm in at):
+                        if ht and at and (ht in h_norm or h_norm in ht) and (at in a_norm or a_norm in at):
                             fx["openingHomeOdds"] = fx.get("openingHomeOdds") or avg_h
                             fx["openingDrawOdds"] = fx.get("openingDrawOdds") or avg_d
                             fx["openingAwayOdds"] = fx.get("openingAwayOdds") or avg_a
@@ -452,17 +1032,39 @@ def main():
             except Exception as exc:
                 print(f"[WARN] The Odds API {sport_key} skipped: {exc}")
 
+    # Prune stale teams not referenced by any fixture or standings cache bloat (> 1,200 teams)
+    active_team_ids = {
+        tid
+        for fx in fixtures_by_id.values()
+        for tid in (fx["homeTeamId"], fx["awayTeamId"])
+    }
+    output_teams = [
+        t for tid, t in teams_by_id.items()
+        if tid in active_team_ids or "_fd_" in tid or tid in pos_by_team
+    ]
+
     OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
     payload = {
-        "generatedAtUtc": datetime.now(timezone.utc).isoformat(),
-        "teams": list(teams_by_id.values()),
+        "generatedAtUtc": now_utc.isoformat(),
+        "teams": output_teams,
         "fixtures": list(fixtures_by_id.values()),
         "recentResults": list(recent_results_by_id.values()),
+        "meta": {
+            "leaguesConfigured": len(FOOTBALL_DATA_LEAGUES) + len(API_FOOTBALL_PRIMARY_LEAGUES),
+            "apifStandingsCursor": apif_rotation_cursor,
+            "oddsLastFetchedUtc": odds_last_fetched,
+            "oddsApiRemaining": odds_state["remaining"],
+            "apiFootballRemaining": apif_state["remaining"],
+            "teamPositions": pos_by_team,
+            "tableSizes": table_size_by_league,
+        },
     }
     OUT_FILE.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     print(
         f"Wrote {len(payload['teams'])} teams, {len(payload['fixtures'])} fixtures, "
-        f"and {len(payload['recentResults'])} recent results to {OUT_FILE}"
+        f"and {len(payload['recentResults'])} recent results to {OUT_FILE} | "
+        f"Calls: FD={fd_calls}, API-F={apif_state['calls']} (rem={apif_state['remaining']}), "
+        f"Odds={odds_state['calls']} (rem={odds_state['remaining']})"
     )
 
 
