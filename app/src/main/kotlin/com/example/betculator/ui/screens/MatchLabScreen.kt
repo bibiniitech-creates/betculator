@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -110,6 +111,7 @@ fun MatchLabScreen(
   onQuickPasteOdds: (String) -> Unit,
   onResetModifiers: () -> Unit,
   onLogPrediction: () -> Unit,
+  onShareForecast: () -> Unit,
   onToggleLabPickInSlip: (String, Double, Double?) -> Unit,
 ) {
   val lab = state.labState
@@ -162,16 +164,20 @@ fun MatchLabScreen(
     }
 
     if (forecast != null) {
-      // 2. Clean Hero Forecast Card
+      // 2. Clean Hero Forecast Card + Team Form & Splits Strip
       item {
         ForecastHeroCard(
           forecast = forecast,
           onLogPrediction = onLogPrediction,
+          onShareForecast = onShareForecast,
           onAddTopPickToSlip = {
             val rec = forecast.topRecommendation
             onToggleLabPickInSlip(rec.selection, rec.modelProbability, rec.decimalOdds)
           },
         )
+      }
+      item {
+        TeamFormComparisonCard(forecast = forecast)
       }
 
       // 3. Clean 4-Tab Segmented View Selector
@@ -188,7 +194,7 @@ fun MatchLabScreen(
         0 -> {
           item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-              val subTabs = listOf("Goals & 1X2", "Halves", "Corners", "Bookings")
+              val subTabs = listOf("Goals & 1X2", "Combos & AH", "Halves", "Corners", "Bookings")
               items(subTabs.indices.toList(), key = { it }) { idx ->
                 FilterChip(
                   selected = selectedMarketSubTab == idx,
@@ -211,12 +217,15 @@ fun MatchLabScreen(
               item { TopScorelinesCard(forecast = forecast) }
             }
             1 -> {
-              item { HalvesMarketsCard(forecast = forecast, onAddToSlip = onToggleLabPickInSlip) }
+              item { ExtendedMarketsCard(forecast = forecast, onAddToSlip = onToggleLabPickInSlip) }
             }
             2 -> {
-              item { CornersMarketsCard(forecast = forecast, onAddToSlip = onToggleLabPickInSlip) }
+              item { HalvesMarketsCard(forecast = forecast, onAddToSlip = onToggleLabPickInSlip) }
             }
             3 -> {
+              item { CornersMarketsCard(forecast = forecast, onAddToSlip = onToggleLabPickInSlip) }
+            }
+            4 -> {
               item { BookingsMarketsCard(forecast = forecast, onAddToSlip = onToggleLabPickInSlip) }
             }
           }
@@ -639,6 +648,7 @@ private fun CustomTeamDialog(
 private fun ForecastHeroCard(
   forecast: MatchForecast,
   onLogPrediction: () -> Unit,
+  onShareForecast: () -> Unit,
   onAddTopPickToSlip: () -> Unit,
 ) {
   val primary = MaterialTheme.colorScheme.primary
@@ -777,7 +787,210 @@ private fun ForecastHeroCard(
           Spacer(modifier = Modifier.width(4.dp))
           Text("Slip", fontWeight = FontWeight.Bold, maxLines = 1)
         }
+        OutlinedButton(
+          onClick = onShareForecast,
+          modifier = Modifier.height(42.dp),
+          contentPadding = PaddingValues(horizontal = 12.dp),
+          shape = RoundedCornerShape(12.dp),
+        ) {
+          Icon(Icons.Default.Share, contentDescription = "Share Forecast", modifier = Modifier.size(17.dp))
+        }
       }
+    }
+  }
+}
+
+@Composable
+private fun TeamFormComparisonCard(forecast: MatchForecast) {
+  val primary = MaterialTheme.colorScheme.primary
+  val secondary = MaterialTheme.colorScheme.secondary
+  val h = forecast.homeTeam
+  val a = forecast.awayTeam
+  val eloDiff = (h.eloRating - a.eloRating).roundToInt()
+
+  Card(
+    modifier = Modifier.fillMaxWidth(),
+    shape = RoundedCornerShape(14.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+  ) {
+    Column(
+      modifier = Modifier.padding(12.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "Form & Venue Splits",
+          style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+        )
+        Text(
+          text = "Elo Gap: ${if (eloDiff >= 0) "+$eloDiff" else "$eloDiff"} (${h.shortName})",
+          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+          color = if (eloDiff >= 0) primary else secondary,
+        )
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          FormBadgeRow(form = h.formLast5)
+          Text(
+            text = "Home: ${h.homeGoalsScoredPerGame.num2()} GF / ${h.homeGoalsConcededPerGame.num2()} GA",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Column(
+          modifier = Modifier.weight(1f),
+          horizontalAlignment = Alignment.End,
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          FormBadgeRow(form = a.formLast5)
+          Text(
+            text = "Away: ${a.awayGoalsScoredPerGame.num2()} GF / ${a.awayGoalsConcededPerGame.num2()} GA",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.End,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun FormBadgeRow(form: String) {
+  val primary = MaterialTheme.colorScheme.primary
+  Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+    form.uppercase(Locale.US).takeLast(5).forEach { ch ->
+      val tint = when (ch) {
+        'W' -> primary
+        'D' -> PitchAmber
+        else -> PitchCoral
+      }
+      Surface(
+        shape = RoundedCornerShape(4.dp),
+        color = tint.copy(alpha = 0.18f),
+      ) {
+        Text(
+          text = ch.toString(),
+          modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+          style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+          color = tint,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun ExtendedMarketsCard(
+  forecast: MatchForecast,
+  onAddToSlip: (String, Double, Double?) -> Unit,
+) {
+  val ext = forecast.extendedMarkets
+  val hs = forecast.homeTeam.shortName
+  val ashort = forecast.awayTeam.shortName
+
+  Card(
+    modifier = Modifier.fillMaxWidth(),
+    shape = RoundedCornerShape(16.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)),
+  ) {
+    Column(
+      modifier = Modifier.padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      SectionHeader(
+        title = "Asian Handicaps, Team Totals & Combos",
+        subtitle = "Derived directly from the Dixon-Coles matrix — tap any cell to add to Slip Lab",
+      )
+
+      Text("Asian Handicaps", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+      MarketPairRow(
+        "$hs AH -0.5", ext.homeAhMinus05,
+        "$ashort AH +0.5", ext.awayAhPlus05,
+        onLeftTap = { onAddToSlip("$hs AH -0.5", ext.homeAhMinus05, null) },
+        onRightTap = { onAddToSlip("$ashort AH +0.5", ext.awayAhPlus05, null) },
+      )
+      MarketPairRow(
+        "$hs AH -1.0 (no-push)", ext.homeAhMinus10,
+        "$ashort AH +1.0 (no-push)", ext.awayAhPlus10,
+        onLeftTap = { onAddToSlip("$hs AH -1.0", ext.homeAhMinus10, null) },
+        onRightTap = { onAddToSlip("$ashort AH +1.0", ext.awayAhPlus10, null) },
+      )
+      MarketPairRow(
+        "$hs AH -1.5", ext.homeAhMinus15,
+        "$ashort AH +1.5", ext.awayAhPlus15,
+        onLeftTap = { onAddToSlip("$hs AH -1.5", ext.homeAhMinus15, null) },
+        onRightTap = { onAddToSlip("$ashort AH +1.5", ext.awayAhPlus15, null) },
+      )
+      MarketPairRow(
+        "$hs AH +1.5", ext.homeAhPlus15,
+        "$ashort AH -1.5", ext.awayAhMinus15,
+        onLeftTap = { onAddToSlip("$hs AH +1.5", ext.homeAhPlus15, null) },
+        onRightTap = { onAddToSlip("$ashort AH -1.5", ext.awayAhMinus15, null) },
+      )
+
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+      Text("Team Totals & Clean Sheets", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+      MarketPairRow(
+        "$hs Over 0.5 Goals", ext.homeOver05,
+        "$ashort Over 0.5 Goals", ext.awayOver05,
+        onLeftTap = { onAddToSlip("$hs Team Over 0.5", ext.homeOver05, null) },
+        onRightTap = { onAddToSlip("$ashort Team Over 0.5", ext.awayOver05, null) },
+      )
+      MarketPairRow(
+        "$hs Over 1.5 Goals", ext.homeOver15,
+        "$ashort Over 1.5 Goals", ext.awayOver15,
+        onLeftTap = { onAddToSlip("$hs Team Over 1.5", ext.homeOver15, null) },
+        onRightTap = { onAddToSlip("$ashort Team Over 1.5", ext.awayOver15, null) },
+      )
+      MarketPairRow(
+        "$hs Clean Sheet", ext.homeCleanSheet,
+        "$ashort Clean Sheet", ext.awayCleanSheet,
+        onLeftTap = { onAddToSlip("$hs Clean Sheet", ext.homeCleanSheet, null) },
+        onRightTap = { onAddToSlip("$ashort Clean Sheet", ext.awayCleanSheet, null) },
+      )
+      MarketPairRow(
+        "$hs Win to Nil", ext.homeWinToNil,
+        "$ashort Win to Nil", ext.awayWinToNil,
+        onLeftTap = { onAddToSlip("$hs Win to Nil", ext.homeWinToNil, null) },
+        onRightTap = { onAddToSlip("$ashort Win to Nil", ext.awayWinToNil, null) },
+      )
+
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+      Text("Combo Markets", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+      MarketPairRow(
+        "1X & Under 3.5", ext.prob1XAndUnder35,
+        "X2 & Under 3.5", ext.probX2AndUnder35,
+        onLeftTap = { onAddToSlip("1X & Under 3.5", ext.prob1XAndUnder35, null) },
+        onRightTap = { onAddToSlip("X2 & Under 3.5", ext.probX2AndUnder35, null) },
+      )
+      MarketPairRow(
+        "1X & Over 1.5", ext.prob1XAndOver15,
+        "X2 & Over 1.5", ext.probX2AndOver15,
+        onLeftTap = { onAddToSlip("1X & Over 1.5", ext.prob1XAndOver15, null) },
+        onRightTap = { onAddToSlip("X2 & Over 1.5", ext.probX2AndOver15, null) },
+      )
+      MarketPairRow(
+        "$hs Win & Over 1.5", ext.probHomeWinAndOver15,
+        "$ashort Win & Over 1.5", ext.probAwayWinAndOver15,
+        onLeftTap = { onAddToSlip("$hs Win & Over 1.5", ext.probHomeWinAndOver15, null) },
+        onRightTap = { onAddToSlip("$ashort Win & Over 1.5", ext.probAwayWinAndOver15, null) },
+      )
+      MarketPairRow(
+        "BTTS & Over 2.5", ext.probBttsAndOver25,
+        "12 (No Draw)", forecast.probDoubleChance12,
+        onLeftTap = { onAddToSlip("BTTS & Over 2.5", ext.probBttsAndOver25, null) },
+        onRightTap = { onAddToSlip("12 (No Draw)", forecast.probDoubleChance12, null) },
+      )
     }
   }
 }

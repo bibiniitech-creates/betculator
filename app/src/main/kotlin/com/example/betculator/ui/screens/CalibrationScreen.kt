@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -57,8 +58,12 @@ import com.example.betculator.ui.components.CalibrationCurveChart
 import com.example.betculator.ui.components.CleanSegmentedControl
 import com.example.betculator.ui.components.MetricInfoButton
 import com.example.betculator.ui.components.SectionHeader
+import com.example.betculator.ui.components.UnitProfitLossSparkline
 import com.example.betculator.ui.components.num2
+import com.example.betculator.ui.components.pct0
 import com.example.betculator.ui.components.pct1
+import com.example.betculator.ui.components.signedNum2
+import com.example.betculator.ui.components.signedPct1
 import com.example.betculator.ui.theme.PitchAmber
 import com.example.betculator.ui.theme.PitchCoral
 import java.util.Locale
@@ -69,12 +74,16 @@ fun CalibrationScreen(
   onSettlePrediction: (PredictionLogEntity, Int, Int) -> Unit,
   onDeleteLog: (Long) -> Unit,
   onApplyAutoTune: () -> Unit,
+  onExportCsv: () -> Unit,
+  onExportJson: () -> Unit,
 ) {
   val summary = state.calibrationSummary
   val primary = MaterialTheme.colorScheme.primary
   val secondary = MaterialTheme.colorScheme.secondary
   var settleTarget by remember { mutableStateOf<PredictionLogEntity?>(null) }
   var showAutoTuneDialog by remember { mutableStateOf(false) }
+  var showExportDialog by remember { mutableStateOf(false) }
+  var breakdownTab by rememberSaveable { mutableIntStateOf(0) }
   var logTab by rememberSaveable { mutableIntStateOf(0) }
 
   val displayedLogs = remember(state.predictionLogs, logTab) {
@@ -92,6 +101,40 @@ fun CalibrationScreen(
       onConfirm = { h, a ->
         onSettlePrediction(log, h, a)
         settleTarget = null
+      },
+    )
+  }
+
+  if (showExportDialog) {
+    AlertDialog(
+      onDismissRequest = { showExportDialog = false },
+      title = { Text("Export Prediction History", fontWeight = FontWeight.Bold) },
+      text = {
+        Text(
+          text = "Share or save all ${state.predictionLogs.size} logged predictions (probabilities, odds, CLV, and settled scores) as CSV or JSON.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            showExportDialog = false
+            onExportCsv()
+          },
+        ) {
+          Text("Export CSV")
+        }
+      },
+      dismissButton = {
+        OutlinedButton(
+          onClick = {
+            showExportDialog = false
+            onExportJson()
+          },
+        ) {
+          Text("Export JSON")
+        }
       },
     )
   }
@@ -159,14 +202,23 @@ fun CalibrationScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
-        OutlinedButton(
-          onClick = { showAutoTuneDialog = true },
-          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-          shape = RoundedCornerShape(10.dp),
-        ) {
-          Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
-          Spacer(modifier = Modifier.width(5.dp))
-          Text("Auto-Tune", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+          OutlinedButton(
+            onClick = { showExportDialog = true },
+            contentPadding = PaddingValues(horizontal = 9.dp, vertical = 6.dp),
+            shape = RoundedCornerShape(10.dp),
+          ) {
+            Icon(Icons.Default.Download, contentDescription = "Export History", modifier = Modifier.size(16.dp))
+          }
+          OutlinedButton(
+            onClick = { showAutoTuneDialog = true },
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            shape = RoundedCornerShape(10.dp),
+          ) {
+            Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(5.dp))
+            Text("Auto-Tune", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+          }
         }
       }
     }
@@ -231,6 +283,122 @@ fun CalibrationScreen(
               .weight(1f)
               .fillMaxHeight(),
           )
+        }
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Max),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          val roiColor = if (summary.flatStakeRoiPct >= 0.0) primary else PitchCoral
+          MetricKpiCard(
+            title = "Flat-Stake ROI",
+            infoTitle = "Simulated Flat-Stake ROI & P&L",
+            infoBody = "Simulates 1 unit per settled prediction with recorded odds. Shows whether your logged edges are beating the bookmaker over time.",
+            value = summary.flatStakeRoiPct.signedPct1(),
+            hint = "${summary.totalUnitsPl.signedNum2()}u net P&L",
+            accent = roiColor,
+            modifier = Modifier
+              .weight(1f)
+              .fillMaxHeight(),
+          )
+          val clvVal = summary.avgClvPct
+          MetricKpiCard(
+            title = "Avg Closing Value",
+            infoTitle = "Closing Line Value (CLV)",
+            infoBody = "Compares the odds when you logged a pick against the closing odds synced before kickoff. Positive CLV is the strongest long-term indicator of analytical edge.",
+            value = clvVal?.signedPct1() ?: "—",
+            hint = if (clvVal != null) "vs closing line" else "sync pre-kickoff",
+            accent = if ((clvVal ?: 0.0) >= 0.0) primary else PitchCoral,
+            modifier = Modifier
+              .weight(1f)
+              .fillMaxHeight(),
+          )
+        }
+      }
+    }
+
+    // Cumulative P&L Sparkline Card
+    if (summary.cumulativePlSeries.size >= 2) {
+      item {
+        Card(
+          modifier = Modifier.fillMaxWidth(),
+          shape = RoundedCornerShape(16.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)),
+        ) {
+          Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            SectionHeader(
+              title = "Simulated Unit P&L Trend",
+              subtitle = "Cumulative 1u flat-stake trajectory across settled odds-tracked logs",
+            )
+            UnitProfitLossSparkline(series = summary.cumulativePlSeries)
+          }
+        }
+      }
+    }
+
+    // Per-League & Per-Market Performance Breakdown Card
+    if (summary.byLeague.isNotEmpty() || summary.byMarket.isNotEmpty()) {
+      item {
+        Card(
+          modifier = Modifier.fillMaxWidth(),
+          shape = RoundedCornerShape(16.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)),
+        ) {
+          Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            SectionHeader(
+              title = "Performance Breakdown",
+              subtitle = "See where your model delivers the highest hit rate and ROI",
+            )
+            CleanSegmentedControl(
+              options = listOf("By League (${summary.byLeague.size})", "By Market (${summary.byMarket.size})"),
+              selectedIndex = breakdownTab,
+              onSelect = { breakdownTab = it },
+            )
+            val rows = if (breakdownTab == 0) summary.byLeague else summary.byMarket
+            rows.take(8).forEach { seg ->
+              val segTint = if (seg.unitsProfitLoss >= 0.0) primary else PitchCoral
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = "${seg.name} (n=${seg.count})",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text = "Hit ${seg.hitRate.pct0()} • Brier ${String.format(Locale.US, "%.2f", seg.brierScore)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                  Text(
+                    text = "${seg.flatStakeRoiPct.signedPct1()} ROI",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = segTint,
+                  )
+                  Text(
+                    text = "${seg.unitsProfitLoss.signedNum2()}u",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+            }
+          }
         }
       }
     }

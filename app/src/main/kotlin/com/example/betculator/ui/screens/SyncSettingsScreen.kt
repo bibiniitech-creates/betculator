@@ -1,5 +1,9 @@
 package com.example.betculator.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoGraph
 import androidx.compose.material.icons.filled.Check
@@ -27,6 +32,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
@@ -52,13 +58,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.betculator.data.AppAccentTheme
 import com.example.betculator.data.SeedDataProvider
 import com.example.betculator.data.ThemeMode
+import com.example.betculator.data.sync.BetculatorNotificationHelper
 import com.example.betculator.ui.BetculatorUiState
 import com.example.betculator.ui.components.CleanSegmentedControl
 import com.example.betculator.ui.components.MetricInfoButton
@@ -81,19 +90,30 @@ fun SyncSettingsScreen(
   onSaveSharedFeedUrl: (String) -> Unit,
   onSyncSharedFeed: (String) -> Unit,
   onSetAutoSyncEnabled: (Boolean) -> Unit,
+  onSetHideDemoWhenLive: (Boolean) -> Unit,
+  onSetVirtualBankroll: (Double) -> Unit,
+  onSetNotificationsEnabled: (Boolean) -> Unit,
   onSaveApiKeys: (String, String, String) -> Unit,
   onSyncFootballData: (String, String) -> Unit,
   onSyncApiFootball: (Int, String, String) -> Unit,
   onSyncTheOddsApi: (String) -> Unit,
 ) {
+  val context = LocalContext.current
   val prefs = state.preferences
   val primary = MaterialTheme.colorScheme.primary
   val secondary = MaterialTheme.colorScheme.secondary
 
   var sharedFeedUrl by remember(prefs.sharedFeedUrl) { mutableStateOf(prefs.sharedFeedUrl) }
+  var bankrollText by remember(prefs.virtualBankroll) { mutableStateOf(prefs.virtualBankroll.toInt().toString()) }
   var fdKey by remember(prefs.footballDataApiKey) { mutableStateOf(prefs.footballDataApiKey) }
   var apiFootballKey by remember(prefs.apiFootballKey) { mutableStateOf(prefs.apiFootballKey) }
   var oddsKey by remember(prefs.oddsApiKey) { mutableStateOf(prefs.oddsApiKey) }
+
+  val notifPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission(),
+  ) { granted ->
+    onSetNotificationsEnabled(granted)
+  }
 
   var selectedCompetition by remember { mutableStateOf(SeedDataProvider.syncCompetitions.first()) }
   var showCompetitionPicker by remember { mutableStateOf(false) }
@@ -374,6 +394,52 @@ fun SyncSettingsScreen(
             checked = prefs.autoSyncEnabled,
             onCheckedChange = onSetAutoSyncEnabled,
           )
+          SettingSwitchRow(
+            title = "Hide Offline Demo Fixtures When Live",
+            subtitle = "Shows only real synced matches once the shared feed has loaded",
+            checked = prefs.hideDemoFixturesWhenLive,
+            onCheckedChange = onSetHideDemoWhenLive,
+          )
+          SettingSwitchRow(
+            title = "Match Kickoff, Injury & Value Alerts",
+            subtitle = "Local notifications for saved match kickoffs, key injuries & edges",
+            checked = prefs.notificationsEnabled,
+            onCheckedChange = { wantEnabled ->
+              if (wantEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !BetculatorNotificationHelper.hasNotificationPermission(context)
+              ) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+              } else {
+                onSetNotificationsEnabled(wantEnabled)
+              }
+            },
+          )
+
+          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = primary, modifier = Modifier.size(18.dp))
+            OutlinedTextField(
+              value = bankrollText,
+              onValueChange = { s -> if (s.length <= 7 && s.all(Char::isDigit)) bankrollText = s },
+              label = { Text("Virtual Bankroll (for ¼-Kelly Sizing)") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+              shape = RoundedCornerShape(10.dp),
+            )
+            OutlinedButton(
+              onClick = { bankrollText.toDoubleOrNull()?.let(onSetVirtualBankroll) },
+              modifier = Modifier.height(48.dp),
+              shape = RoundedCornerShape(10.dp),
+            ) {
+              Text("Save", style = MaterialTheme.typography.labelSmall)
+            }
+          }
 
           HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 

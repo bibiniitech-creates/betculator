@@ -255,6 +255,39 @@ data class BookingsForecast(
   val probBothTeams2PlusCards: Double,
 )
 
+data class ExtendedMarketsForecast(
+  // Asian Handicaps (push-excluded for whole lines -1.0 / +1.0)
+  val homeAhMinus05: Double,
+  val homeAhMinus10: Double,
+  val homeAhMinus15: Double,
+  val homeAhPlus05: Double,
+  val homeAhPlus10: Double,
+  val homeAhPlus15: Double,
+  val awayAhMinus05: Double,
+  val awayAhMinus10: Double,
+  val awayAhMinus15: Double,
+  val awayAhPlus05: Double,
+  val awayAhPlus10: Double,
+  val awayAhPlus15: Double,
+  // Team Totals & Clean Sheets
+  val homeOver05: Double,
+  val homeOver15: Double,
+  val awayOver05: Double,
+  val awayOver15: Double,
+  val homeCleanSheet: Double,
+  val awayCleanSheet: Double,
+  val homeWinToNil: Double,
+  val awayWinToNil: Double,
+  // Popular Combo Markets
+  val prob1XAndUnder35: Double,
+  val probX2AndUnder35: Double,
+  val prob1XAndOver15: Double,
+  val probX2AndOver15: Double,
+  val probHomeWinAndOver15: Double,
+  val probAwayWinAndOver15: Double,
+  val probBttsAndOver25: Double,
+)
+
 data class MatchForecast(
   val homeTeam: TeamProfile,
   val awayTeam: TeamProfile,
@@ -293,4 +326,5 @@ data class MatchForecast(
   val halves: HalvesForecast,
   val corners: CornersForecast,
   val bookings: BookingsForecast,
+  val extendedMarkets: ExtendedMarketsForecast,
 )

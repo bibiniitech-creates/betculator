@@ -5,6 +5,7 @@ import com.example.betculator.data.local.BetculatorDatabase
 import com.example.betculator.data.local.FixtureEntity
 import com.example.betculator.data.local.LeagueEntity
 import com.example.betculator.data.local.PredictionLogEntity
+import com.example.betculator.data.local.SlipLegEntity
 import com.example.betculator.data.local.TeamEntity
 import com.example.betculator.data.remote.ApiSyncResult
 import com.example.betculator.data.remote.AutoSettleMatcher
@@ -12,22 +13,40 @@ import com.example.betculator.data.remote.FinishedMatchResult
 import com.example.betculator.data.remote.SportsApiSyncService
 import com.example.betculator.engine.DixonColesEngine
 import com.example.betculator.engine.MatchForecast
+import com.example.betculator.engine.SlipLeg
+import com.example.betculator.engine.SlipSummary
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 
 class BetculatorRepository(context: Context) {
 
-  private val db = BetculatorDatabase.getInstance(context)
+  private val appContext = context.applicationContext
+  private val db = BetculatorDatabase.getInstance(appContext)
   private val dao = db.dao()
-  val preferencesStore = PreferencesStore(context)
+  val preferencesStore = PreferencesStore(appContext)
 
   val leaguesFlow: Flow<List<LeagueEntity>> = dao.observeLeagues()
   val teamsFlow: Flow<List<TeamEntity>> = dao.observeTeams()
   val fixturesFlow: Flow<List<FixtureEntity>> = dao.observeFixtures()
   val predictionLogsFlow: Flow<List<PredictionLogEntity>> = dao.observePredictionLogs()
+  val slipLegsFlow: Flow<List<SlipLeg>> = dao.observeSlipLegs().map { entities ->
+    entities.map {
+      SlipLeg(
+        id = it.id,
+        matchLabel = it.matchLabel,
+        leagueName = it.leagueName,
+        selection = it.selection,
+        modelProbability = it.modelProbability,
+        decimalOdds = it.decimalOdds,
+      )
+    }
+  }
   val preferencesFlow: StateFlow<AppPreferences> = preferencesStore.state
 
   suspend fun ensureSeeded() {
@@ -41,7 +60,6 @@ class BetculatorRepository(context: Context) {
       dao.insertPredictionLogs(SeedDataProvider.initialPredictionLogs(now))
       preferencesStore.setSeedVersion(SeedDataProvider.CURRENT_SEED_VERSION)
     } else if (seedVersion < SeedDataProvider.CURRENT_SEED_VERSION || existingLeagues < SeedDataProvider.leagues.size) {
-      // Non-destructive upgrade: add newly bundled leagues/teams/fixtures without overwriting user Elo updates or watchlists
       dao.upsertLeagues(SeedDataProvider.leagues)
       dao.insertTeamsIgnore(SeedDataProvider.teams)
       dao.insertFixturesIgnore(SeedDataProvider.fixtures)
@@ -51,6 +69,68 @@ class BetculatorRepository(context: Context) {
 
   suspend fun toggleWatchlist(fixtureId: String, currentlyWatchlisted: Boolean) {
     dao.setWatchlisted(fixtureId, !currentlyWatchlisted)
+  }
+
+  // --- Persistent Slip Lab ---
+
+  suspend fun toggleSlipLeg(leg: SlipLeg): Boolean {
+    val existing = dao.getSlipLegsSnapshot()
+    return if (existing.any { it.id == leg.id }) {
+      dao.deleteSlipLeg(leg.id)
+      false
+    } else {
+      // Replace any existing leg on the same match to avoid correlated same-game distortion
+      dao.deleteSlipLegsByMatch(leg.matchLabel)
+      dao.upsertSlipLeg(
+        SlipLegEntity(
+          id = leg.id,
+          matchLabel = leg.matchLabel,
+          leagueName = leg.leagueName,
+          selection = leg.selection,
+          modelProbability = leg.modelProbability,
+          decimalOdds = leg.decimalOdds,
+        ),
+      )
+      true
+    }
+  }
+
+  suspend fun removeSlipLeg(legId: String) {
+    dao.deleteSlipLeg(legId)
+  }
+
+  suspend fun clearSlip() {
+    dao.clearSlipLegs()
+  }
+
+  suspend fun logFullSlip(summary: SlipSummary): Long {
+    val title = summary.legs.joinToString(" + ") { it.matchLabel }.take(64)
+    val selection = summary.legs.joinToString(" | ") { "${it.matchLabel}: ${it.selection}" }
+    val entity = PredictionLogEntity(
+      fixtureId = null,
+      leagueName = "Multi-Leg Slip (${summary.legs.size} Legs)",
+      homeTeamId = "slip_home",
+      awayTeamId = "slip_away",
+      homeTeamName = title,
+      awayTeamName = "${summary.legs.size}-Leg Accumulator",
+      createdAtMillis = System.currentTimeMillis(),
+      lambdaHome = 0.0,
+      lambdaAway = 0.0,
+      probHome = summary.combinedModelProb,
+      probDraw = 0.0,
+      probAway = (1.0 - summary.combinedModelProb).coerceIn(0.0, 1.0),
+      probOver25 = 0.0,
+      probBttsYes = 0.0,
+      recommendedMarket = "Slip",
+      recommendedSelection = selection,
+      recommendedProb = summary.combinedModelProb,
+      recommendedOdds = summary.combinedBookmakerOdds ?: summary.combinedFairOdds,
+      edgePct = summary.combinedEvPct,
+      confidenceScore = (summary.combinedModelProb * 100.0).toInt().coerceIn(10, 99),
+      volatilityLabel = summary.riskTier.label,
+      isSettled = false,
+    )
+    return dao.insertPredictionLog(entity)
   }
 
   suspend fun logPointInTimePrediction(
@@ -94,7 +174,13 @@ class BetculatorRepository(context: Context) {
     actualHomeGoals: Int,
     actualAwayGoals: Int,
   ) {
-    val won = evaluateSelectionOutcome(log.recommendedSelection, actualHomeGoals, actualAwayGoals)
+    val won = evaluateSelectionOutcome(
+      selection = log.recommendedSelection,
+      h = actualHomeGoals,
+      a = actualAwayGoals,
+      homeTeamName = log.homeTeamName,
+      awayTeamName = log.awayTeamName,
+    )
     dao.settlePredictionLog(
       logId = log.id,
       homeGoals = actualHomeGoals,
@@ -102,7 +188,6 @@ class BetculatorRepository(context: Context) {
       recommendedWon = won,
     )
 
-    // Dynamically update Elo ratings + venue-split goal averages for both teams in Room
     val homeTeam = dao.getTeamById(log.homeTeamId)
     val awayTeam = dao.getTeamById(log.awayTeamId)
     if (homeTeam != null && awayTeam != null) {
@@ -134,6 +219,10 @@ class BetculatorRepository(context: Context) {
     dao.upsertTeams(listOf(team))
   }
 
+  suspend fun getLeaguesSnapshot(): List<LeagueEntity> = dao.getLeaguesSnapshot()
+  suspend fun getTeamsSnapshot(): List<TeamEntity> = dao.getTeamsSnapshot()
+  suspend fun getFixturesSnapshot(): List<FixtureEntity> = dao.getFixturesSnapshot()
+
   suspend fun syncSharedCacheFeed(feedUrl: String): ApiSyncResult {
     val cleanUrl = feedUrl.trim()
     if (!cleanUrl.startsWith("https://") && !cleanUrl.startsWith("http://")) {
@@ -143,7 +232,14 @@ class BetculatorRepository(context: Context) {
     return res.fold(
       onSuccess = { payload ->
         if (payload.teams.isNotEmpty()) dao.upsertTeams(payload.teams)
-        if (payload.fixtures.isNotEmpty()) dao.upsertFixtures(payload.fixtures)
+        if (payload.fixtures.isNotEmpty()) {
+          upsertFixturesPreservingWatchlist(payload.fixtures)
+          updatePendingLogClosingOdds(payload.fixtures)
+        }
+        pruneExpiredLiveFixtures()
+        if (payload.generatedAtUtc.isNotBlank()) {
+          preferencesStore.setFeedGeneratedAtUtc(payload.generatedAtUtc)
+        }
         val settledCount = autoSettlePendingLogs(payload.recentResults)
         val settledNote = if (settledCount > 0) " • Auto-settled $settledCount" else ""
         val status = "Shared feed synced: ${payload.fixtures.size} matches$settledNote (${nowClock()})"
@@ -163,10 +259,6 @@ class BetculatorRepository(context: Context) {
     )
   }
 
-  /**
-   * Automatically settles any pending logged prediction matching a finished result
-   * (either by exact fixtureId or normalized home/away team names), updating Elo & Brier stats.
-   */
   suspend fun autoSettlePendingLogs(results: List<FinishedMatchResult>): Int {
     if (results.isEmpty()) return 0
     val pendingLogs = dao.getPendingPredictionLogs()
@@ -189,7 +281,8 @@ class BetculatorRepository(context: Context) {
     return res.fold(
       onSuccess = { payload ->
         if (payload.teams.isNotEmpty()) dao.upsertTeams(payload.teams)
-        if (payload.fixtures.isNotEmpty()) dao.upsertFixtures(payload.fixtures)
+        if (payload.fixtures.isNotEmpty()) upsertFixturesPreservingWatchlist(payload.fixtures)
+        pruneExpiredLiveFixtures()
         val status = "Synced ${payload.fixtures.size} $competitionCode fixtures (${nowClock()})"
         preferencesStore.setLastSyncStatus(status)
         ApiSyncResult(
@@ -219,7 +312,8 @@ class BetculatorRepository(context: Context) {
     return res.fold(
       onSuccess = { payload ->
         if (payload.teams.isNotEmpty()) dao.insertTeamsIgnore(payload.teams)
-        if (payload.fixtures.isNotEmpty()) dao.upsertFixtures(payload.fixtures)
+        if (payload.fixtures.isNotEmpty()) upsertFixturesPreservingWatchlist(payload.fixtures)
+        pruneExpiredLiveFixtures()
         val status = "Synced ${payload.fixtures.size} $displayName fixtures (${nowClock()})"
         preferencesStore.setLastSyncStatus(status)
         ApiSyncResult(
@@ -247,6 +341,7 @@ class BetculatorRepository(context: Context) {
         val teams = dao.getTeamsSnapshot().associateBy { it.id }
         val fixtures = dao.getFixturesSnapshot()
         var matched = 0
+        val updatedFixtures = mutableListOf<FixtureEntity>()
         for (snap in snapshots) {
           val matchFixture = fixtures.firstOrNull { f ->
             val hName = teams[f.homeTeamId]?.name.orEmpty()
@@ -260,9 +355,17 @@ class BetculatorRepository(context: Context) {
               drawOdds = snap.drawOdds,
               awayOdds = snap.awayOdds,
             )
+            updatedFixtures.add(
+              matchFixture.copy(
+                homeOdds = snap.homeOdds,
+                drawOdds = snap.drawOdds,
+                awayOdds = snap.awayOdds,
+              ),
+            )
             matched++
           }
         }
+        if (updatedFixtures.isNotEmpty()) updatePendingLogClosingOdds(updatedFixtures)
         val status = "Updated live 1X2 odds on $matched fixtures (${nowClock()})"
         preferencesStore.setLastSyncStatus(status)
         ApiSyncResult(
@@ -278,27 +381,205 @@ class BetculatorRepository(context: Context) {
     )
   }
 
+  // --- Backup / Export ---
+
+  fun buildPredictionLogsCsv(logs: List<PredictionLogEntity>): String {
+    val sb = StringBuilder()
+    sb.appendLine("id,createdAt,league,homeTeam,awayTeam,market,selection,modelProb,loggedOdds,closingOdds,edgePct,settled,actualHome,actualAway,won")
+    val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+    for (log in logs) {
+      fun esc(s: String): String = "\"${s.replace("\"", "\"\"")}\""
+      sb.append(log.id).append(',')
+        .append(esc(fmt.format(Date(log.createdAtMillis)))).append(',')
+        .append(esc(log.leagueName)).append(',')
+        .append(esc(log.homeTeamName)).append(',')
+        .append(esc(log.awayTeamName)).append(',')
+        .append(esc(log.recommendedMarket)).append(',')
+        .append(esc(log.recommendedSelection)).append(',')
+        .append(String.format(Locale.US, "%.4f", log.recommendedProb)).append(',')
+        .append(log.recommendedOdds?.let { String.format(Locale.US, "%.2f", it) } ?: "").append(',')
+        .append(log.closingOdds?.let { String.format(Locale.US, "%.2f", it) } ?: "").append(',')
+        .append(log.edgePct?.let { String.format(Locale.US, "%.2f", it) } ?: "").append(',')
+        .append(log.isSettled).append(',')
+        .append(log.actualHomeGoals ?: "").append(',')
+        .append(log.actualAwayGoals ?: "").append(',')
+        .append(log.recommendedWon ?: "")
+        .appendLine()
+    }
+    return sb.toString()
+  }
+
+  fun buildPredictionLogsJson(logs: List<PredictionLogEntity>): String {
+    val arr = JSONArray()
+    for (log in logs) {
+      arr.put(
+        JSONObject().apply {
+          put("id", log.id)
+          put("createdAtMillis", log.createdAtMillis)
+          put("league", log.leagueName)
+          put("homeTeam", log.homeTeamName)
+          put("awayTeam", log.awayTeamName)
+          put("market", log.recommendedMarket)
+          put("selection", log.recommendedSelection)
+          put("modelProb", log.recommendedProb)
+          put("loggedOdds", log.recommendedOdds)
+          put("closingOdds", log.closingOdds)
+          put("edgePct", log.edgePct)
+          put("isSettled", log.isSettled)
+          put("actualHomeGoals", log.actualHomeGoals)
+          put("actualAwayGoals", log.actualAwayGoals)
+          put("won", log.recommendedWon)
+        },
+      )
+    }
+    return JSONObject().apply {
+      put("exportedAtUtc", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date()))
+      put("count", logs.size)
+      put("predictions", arr)
+    }.toString(2)
+  }
+
+  private suspend fun upsertFixturesPreservingWatchlist(fixtures: List<FixtureEntity>) {
+    val watchlistedIds = dao.getWatchlistedFixtureIds().toSet()
+    val merged = fixtures.map { fx ->
+      if (fx.id in watchlistedIds) fx.copy(isWatchlisted = true) else fx
+    }
+    dao.upsertFixtures(merged)
+  }
+
+  private suspend fun pruneExpiredLiveFixtures() {
+    val threeHoursAgo = System.currentTimeMillis() - 3L * 3_600_000L
+    dao.deleteExpiredLiveFixtures(threeHoursAgo)
+  }
+
+  private suspend fun updatePendingLogClosingOdds(fixtures: List<FixtureEntity>) {
+    val pendingLogs = dao.getPendingPredictionLogs()
+    if (pendingLogs.isEmpty()) return
+    val byId = fixtures.associateBy { it.id }
+    for (log in pendingLogs) {
+      val fx = log.fixtureId?.let { byId[it] } ?: continue
+      val sel = log.recommendedSelection.lowercase(Locale.US)
+      val closing = when {
+        sel.contains("(1)") -> fx.homeOdds
+        sel.contains("(x)") || sel == "draw" -> fx.drawOdds
+        sel.contains("(2)") -> fx.awayOdds
+        sel.contains("over 2.5") -> fx.over25Odds
+        sel.contains("under 2.5") -> fx.under25Odds
+        sel.contains("btts") && sel.contains("yes") -> fx.bttsYesOdds
+        sel.contains("btts") && sel.contains("no") -> fx.bttsNoOdds
+        else -> null
+      }
+      if (closing != null && closing > 1.01) {
+        dao.updateLogClosingOdds(log.id, closing)
+      }
+    }
+  }
+
   private fun fuzzyTeamMatch(localName: String, remoteName: String): Boolean {
     val a = localName.lowercase(Locale.US).replace(" fc", "").replace(" cf", "").trim()
     val b = remoteName.lowercase(Locale.US).replace(" fc", "").replace(" cf", "").trim()
     return a.isNotBlank() && b.isNotBlank() && (a.contains(b) || b.contains(a))
   }
 
-  private fun evaluateSelectionOutcome(selection: String, h: Int, a: Int): Boolean {
-    val lower = selection.lowercase(Locale.US)
-    return when {
-      lower.contains("(1)") -> h > a
-      lower.contains("(x)") || lower == "draw" -> h == a
-      lower.contains("(2)") -> h < a
-      lower.contains("over 2.5") -> (h + a) >= 3
-      lower.contains("under 2.5") -> (h + a) <= 2
-      lower.contains("btts") && lower.contains("yes") -> h >= 1 && a >= 1
-      lower.contains("btts") && lower.contains("no") -> h == 0 || a == 0
-      lower.startsWith("1x") -> h >= a
-      lower.startsWith("x2") -> a >= h
-      else -> h > a
+  private fun nowClock(): String = SimpleDateFormat("HH:mm", Locale.US).format(Date())
+
+  companion object {
+    /**
+     * Evaluates whether a logged selection won given the full-time scoreline (h - a).
+     * Covers 1X2, O/U (1.5 / 2.5 / 3.5), BTTS, Double Chance (1X/X2/12), DNB,
+     * Asian Handicaps, Team Totals, Clean Sheets, Win to Nil, and Combo Markets.
+     */
+    fun evaluateSelectionOutcome(
+      selection: String,
+      h: Int,
+      a: Int,
+      homeTeamName: String = "",
+      awayTeamName: String = "",
+    ): Boolean {
+      val lower = selection.lowercase(Locale.US).trim()
+      val total = h + a
+      val leadToken = lower.substringBefore(" ").trim()
+      val homeTokens = teamMatchTokens(homeTeamName)
+      val awayTokens = teamMatchTokens(awayTeamName)
+      val matchesHomeLead = leadToken.isNotBlank() && leadToken in homeTokens
+      val matchesAwayLead = leadToken.isNotBlank() && leadToken in awayTokens
+      val referencesAway = (matchesAwayLead && !matchesHomeLead) ||
+        (!matchesHomeLead && awayTokens.any { it.length >= 3 && lower.contains(it) })
+
+      return when {
+        // Combo markets first (compound conditions)
+        lower.contains("btts") && lower.contains("over 2.5") -> h >= 1 && a >= 1 && total >= 3
+        lower.startsWith("1x") && lower.contains("under 3.5") -> h >= a && total <= 3
+        lower.startsWith("x2") && lower.contains("under 3.5") -> a >= h && total <= 3
+        lower.startsWith("1x") && lower.contains("over 1.5") -> h >= a && total >= 2
+        lower.startsWith("x2") && lower.contains("over 1.5") -> a >= h && total >= 2
+        lower.contains("win & over 1.5") -> if (referencesAway) (a > h && total >= 2) else (h > a && total >= 2)
+
+        // Clean Sheet & Win to Nil
+        lower.contains("win to nil") -> if (referencesAway) (a > 0 && h == 0) else (h > 0 && a == 0)
+        lower.contains("clean sheet") -> if (referencesAway) (h == 0) else (a == 0)
+
+        // Asian Handicaps
+        lower.contains("ah -1.5") -> if (referencesAway) (a - h >= 2) else (h - a >= 2)
+        lower.contains("ah -1.0") -> if (referencesAway) (a - h >= 2) else (h - a >= 2)
+        lower.contains("ah -0.5") -> if (referencesAway) (a > h) else (h > a)
+        lower.contains("ah +1.5") -> if (referencesAway) (h - a <= 1) else (a - h <= 1)
+        lower.contains("ah +1.0") -> if (referencesAway) (a >= h) else (h >= a)
+        lower.contains("ah +0.5") -> if (referencesAway) (a >= h) else (h >= a)
+
+        // Draw No Bet
+        lower.contains("dnb") -> if (referencesAway) (a > h) else (h > a)
+
+        // Team Totals (explicit team prefix + over 0.5 / over 1.5)
+        (lower.contains("team") || matchesHomeLead || matchesAwayLead) && lower.contains("over 0.5") ->
+          if (referencesAway) a >= 1 else h >= 1
+        (lower.contains("team") || matchesHomeLead || matchesAwayLead) && lower.contains("over 1.5") ->
+          if (referencesAway) a >= 2 else h >= 2
+
+        // Match Totals
+        lower.contains("over 1.5") -> total >= 2
+        lower.contains("under 1.5") -> total <= 1
+        lower.contains("over 2.5") -> total >= 3
+        lower.contains("under 2.5") -> total <= 2
+        lower.contains("over 3.5") -> total >= 4
+        lower.contains("under 3.5") -> total <= 3
+
+        // BTTS
+        lower.contains("btts") && lower.contains("yes") -> h >= 1 && a >= 1
+        lower.contains("btts") && lower.contains("no") -> h == 0 || a == 0
+
+        // Double Chance
+        lower.startsWith("1x") -> h >= a
+        lower.startsWith("x2") -> a >= h
+        lower.startsWith("12") -> h != a
+
+        // 1X2
+        lower.contains("(1)") -> h > a
+        lower.contains("(x)") || lower == "draw" -> h == a
+        lower.contains("(2)") -> h < a
+
+        else -> h > a
+      }
+    }
+
+    private fun teamMatchTokens(teamName: String): Set<String> {
+      val clean = teamName.lowercase(Locale.US).replace(Regex("[^a-z0-9 ]"), " ").trim()
+      if (clean.isBlank()) return emptySet()
+      val words = clean.split(Regex("\\s+")).filter { it.isNotBlank() }
+      val tokens = mutableSetOf<String>()
+      tokens.add(clean)
+      if (clean.length >= 3) tokens.add(clean.take(3))
+      if (clean.length >= 4) tokens.add(clean.take(4))
+      words.forEach { w ->
+        if (w.length >= 3) {
+          tokens.add(w)
+          tokens.add(w.take(3))
+        }
+      }
+      if (words.size >= 2) {
+        tokens.add(words.map { it.first() }.joinToString(""))
+      }
+      return tokens
     }
   }
-
-  private fun nowClock(): String = SimpleDateFormat("HH:mm", Locale.US).format(Date())
 }

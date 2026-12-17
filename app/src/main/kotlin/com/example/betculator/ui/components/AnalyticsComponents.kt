@@ -1,5 +1,7 @@
 package com.example.betculator.ui.components
 
+import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -23,12 +25,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -65,6 +71,15 @@ fun Double.pct1(): String = String.format(Locale.US, "%.1f%%", this * 100.0)
 fun Double.pct0(): String = String.format(Locale.US, "%.0f%%", this * 100.0)
 fun Double.num2(): String = String.format(Locale.US, "%.2f", this)
 fun Double.signedPct1(): String = String.format(Locale.US, "%+.1f%%", this)
+fun Double.signedNum2(): String = String.format(Locale.US, "%+.2f", this)
+
+fun sharePlainText(context: Context, chooserTitle: String, body: String) {
+  val intent = Intent(Intent.ACTION_SEND).apply {
+    type = "text/plain"
+    putExtra(Intent.EXTRA_TEXT, body)
+  }
+  context.startActivity(Intent.createChooser(intent, chooserTitle))
+}
 
 @Composable
 fun TeamCrestBadge(
@@ -456,13 +471,80 @@ fun MetricInfoButton(
 }
 
 @Composable
+fun UnitProfitLossSparkline(
+  series: List<Double>,
+  modifier: Modifier = Modifier,
+) {
+  if (series.size < 2) return
+  val primary = MaterialTheme.colorScheme.primary
+  val zeroColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+  val isPositive = (series.lastOrNull() ?: 0.0) >= 0.0
+  val lineColor = if (isPositive) primary else PitchCoral
+
+  val minVal = minOf(series.minOrNull() ?: 0.0, 0.0)
+  val maxVal = maxOf(series.maxOrNull() ?: 0.0, 0.0)
+  val range = (maxVal - minVal).coerceAtLeast(0.5)
+
+  Column(modifier = modifier.fillMaxWidth()) {
+    Canvas(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(92.dp)
+        .padding(horizontal = 6.dp, vertical = 6.dp),
+    ) {
+      val w = size.width
+      val h = size.height
+      val zeroY = ((maxVal - 0.0) / range).toFloat() * h
+      drawLine(
+        color = zeroColor,
+        start = Offset(0f, zeroY),
+        end = Offset(w, zeroY),
+        strokeWidth = 1.5f,
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
+      )
+      val stepX = w / (series.size - 1).coerceAtLeast(1)
+      val pts = series.mapIndexed { idx, v ->
+        Offset(
+          x = idx * stepX,
+          y = ((maxVal - v) / range).toFloat().coerceIn(0f, 1f) * h,
+        )
+      }
+      for (i in 0 until pts.size - 1) {
+        drawLine(lineColor, pts[i], pts[i + 1], strokeWidth = 3.5f, cap = StrokeCap.Round)
+      }
+      pts.lastOrNull()?.let { endPt ->
+        drawCircle(color = lineColor, radius = 6.5f, center = endPt)
+      }
+    }
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 6.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Text("Start (0.0u)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      Text(
+        text = "Cumulative Flat-Stake: ${(series.lastOrNull() ?: 0.0).signedNum2()}u",
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+        color = lineColor,
+      )
+    }
+  }
+}
+
+@Composable
 fun SlipLabDialog(
   summary: SlipSummary,
   onRemoveLeg: (String) -> Unit,
+  onLogSlip: () -> Unit,
+  onShareSlip: () -> Unit,
   onClearAll: () -> Unit,
   onDismiss: () -> Unit,
 ) {
-  var stakeText by remember { mutableStateOf("20") }
+  var stakeText by remember(summary.quarterKellyStake) {
+    val suggested = if (summary.quarterKellyStake >= 1.0) summary.quarterKellyStake.toInt().toString() else "20"
+    mutableStateOf(suggested)
+  }
   val stake = stakeText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
   val primary = MaterialTheme.colorScheme.primary
   val riskColor = when (summary.riskTier) {
@@ -480,16 +562,23 @@ fun SlipLabDialog(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text("Slip Lab (${summary.legs.size} Legs)", fontWeight = FontWeight.Bold)
-        Surface(
-          shape = RoundedCornerShape(999.dp),
-          color = riskColor.copy(alpha = 0.16f),
-        ) {
-          Text(
-            text = summary.riskTier.label,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-            color = riskColor,
-          )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = riskColor.copy(alpha = 0.16f),
+          ) {
+            Text(
+              text = summary.riskTier.label,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+              color = riskColor,
+            )
+          }
+          if (summary.legs.isNotEmpty()) {
+            IconButton(onClick = onShareSlip, modifier = Modifier.size(28.dp)) {
+              Icon(Icons.Default.Share, contentDescription = "Share Slip", tint = primary, modifier = Modifier.size(17.dp))
+            }
+          }
         }
       }
     },
@@ -535,6 +624,13 @@ fun SlipLabDialog(
                 color = if (ev >= 0.0) primary else PitchCoral,
               )
             }
+            if (summary.quarterKellyPct > 0.0) {
+              Text(
+                text = "Fractional Kelly (Bankroll ${summary.bankroll.toInt()}): ¼K ${summary.quarterKellyStake.num2()} (${String.format(Locale.US, "%.1f%%", summary.quarterKellyPct)}) • ½K ${summary.halfKellyStake.num2()}",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = primary,
+              )
+            }
             Text(
               text = summary.guidance,
               style = MaterialTheme.typography.bodySmall,
@@ -574,12 +670,39 @@ fun SlipLabDialog(
           }
         }
 
+        if (summary.legs.isNotEmpty()) {
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+              onClick = onLogSlip,
+              modifier = Modifier
+                .weight(1f)
+                .height(38.dp),
+              shape = RoundedCornerShape(10.dp),
+            ) {
+              Icon(Icons.Default.BookmarkAdded, contentDescription = null, modifier = Modifier.size(15.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Log Slip", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+            }
+            OutlinedButton(
+              onClick = onShareSlip,
+              modifier = Modifier
+                .weight(1f)
+                .height(38.dp),
+              shape = RoundedCornerShape(10.dp),
+            ) {
+              Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Share", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+            }
+          }
+        }
+
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         LazyColumn(
           modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 200.dp),
+            .heightIn(max = 180.dp),
           verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           items(summary.legs, key = { it.id }) { leg ->

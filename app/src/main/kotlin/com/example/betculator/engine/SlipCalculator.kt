@@ -25,16 +25,25 @@ data class SlipSummary(
   val combinedEvPct: Double?,
   val riskTier: SlipRiskTier,
   val guidance: String,
+  val bankroll: Double = 1000.0,
+  val quarterKellyPct: Double = 0.0,
+  val halfKellyPct: Double = 0.0,
+  val quarterKellyStake: Double = 0.0,
+  val halfKellyStake: Double = 0.0,
 )
 
 /**
  * Pure probabilistic accumulator / multi-match slip evaluator.
  * Treats legs across distinct matches as independent events and surfaces combined
- * win probability, fair odds, expected value (EV%), and variance warnings.
+ * win probability, fair odds, expected value (EV%), Fractional Kelly unit sizing, and variance warnings.
  */
 object SlipCalculator {
 
-  fun evaluate(legs: List<SlipLeg>): SlipSummary {
+  fun evaluate(
+    legs: List<SlipLeg>,
+    bankroll: Double = 1000.0,
+  ): SlipSummary {
+    val safeBankroll = bankroll.coerceAtLeast(0.0)
     if (legs.isEmpty()) {
       return SlipSummary(
         legs = emptyList(),
@@ -44,6 +53,7 @@ object SlipCalculator {
         combinedEvPct = null,
         riskTier = SlipRiskTier.STEADY,
         guidance = "Tap + on any match pick to calculate combined slip probability.",
+        bankroll = safeBankroll,
       )
     }
 
@@ -72,6 +82,21 @@ object SlipCalculator {
       else -> SlipRiskTier.LONGSHOT
     }
 
+    // Fractional Kelly stake sizing capped by variance tier for responsible bankroll analytics
+    val tierCapQuarter = when (riskTier) {
+      SlipRiskTier.STEADY -> 0.04
+      SlipRiskTier.BALANCED -> 0.025
+      SlipRiskTier.LONGSHOT -> 0.01
+    }
+    val rawFullKelly = if (bookieOdds != null && bookieOdds > 1.01) {
+      val b = bookieOdds - 1.0
+      ((b * combinedProb - (1.0 - combinedProb)) / b).coerceAtLeast(0.0)
+    } else {
+      0.0
+    }
+    val qKellyFrac = (rawFullKelly * 0.25).coerceIn(0.0, tierCapQuarter)
+    val hKellyFrac = (rawFullKelly * 0.50).coerceIn(0.0, tierCapQuarter * 2.0)
+
     val guidance = when {
       legs.size >= 5 && combinedProb < 0.20 ->
         "Adding ${legs.size} legs drops combined hit probability to ${(combinedProb * 100).toInt()}%. Consider trimming weaker legs."
@@ -91,6 +116,11 @@ object SlipCalculator {
       combinedEvPct = evPct,
       riskTier = riskTier,
       guidance = guidance,
+      bankroll = safeBankroll,
+      quarterKellyPct = qKellyFrac * 100.0,
+      halfKellyPct = hKellyFrac * 100.0,
+      quarterKellyStake = safeBankroll * qKellyFrac,
+      halfKellyStake = safeBankroll * hKellyFrac,
     )
   }
 }

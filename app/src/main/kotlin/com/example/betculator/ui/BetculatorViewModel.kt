@@ -8,7 +8,12 @@ import com.example.betculator.data.AppPreferences
 import com.example.betculator.data.BetculatorRepository
 import com.example.betculator.data.SeedDataProvider
 import com.example.betculator.data.ThemeMode
+import com.example.betculator.data.sync.BetculatorNotificationHelper
 import com.example.betculator.data.sync.FeedSyncScheduler
+import com.example.betculator.widget.BetculatorWidgetProvider
+import java.time.Duration
+import java.time.Instant
+import java.time.OffsetDateTime
 import com.example.betculator.data.local.FixtureEntity
 import com.example.betculator.data.local.PredictionLogEntity
 import com.example.betculator.data.local.TeamEntity
@@ -101,6 +106,8 @@ data class BetculatorUiState(
   val autoTuneRecommendation: AutoTuneRecommendation? = null,
   val preferences: AppPreferences = AppPreferences(),
   val isSyncing: Boolean = false,
+  val hasLiveFixtures: Boolean = false,
+  val feedFreshnessLabel: String = "Offline Demo",
 )
 
 class BetculatorViewModel(application: Application) : AndroidViewModel(application) {
@@ -112,7 +119,7 @@ class BetculatorViewModel(application: Application) : AndroidViewModel(applicati
   private val smartPresetFlow = MutableStateFlow(SmartMatchPreset.ALL)
   private val searchQuery = MutableStateFlow("")
   private val labStateFlow = MutableStateFlow(MatchLabState())
-  private val slipLegsFlow = MutableStateFlow<List<SlipLeg>>(emptyList())
+  private val slipLegsFlow = repository.slipLegsFlow
   private val isSyncingFlow = MutableStateFlow(false)
 
   // Real navigation back stack (bottom tab indices)
@@ -184,7 +191,14 @@ class BetculatorViewModel(application: Application) : AndroidViewModel(applicati
     val teamMap = base.teams.associateBy { it.id }
     val accuracyConfig = base.prefs.toAccuracyConfig()
 
-    val forecastFixtures = base.fixtures.mapNotNull { fix ->
+    val hasLiveFixtures = base.fixtures.any { !it.isSeeded }
+    val activeFixtures = if (hasLiveFixtures && base.prefs.hideDemoFixturesWhenLive) {
+      base.fixtures.filter { !it.isSeeded || it.isWatchlisted }
+    } else {
+      base.fixtures
+    }
+
+    val forecastFixtures = activeFixtures.mapNotNull { fix ->
       val home = teamMap[fix.homeTeamId] ?: return@mapNotNull null
       val away = teamMap[fix.awayTeamId] ?: return@mapNotNull null
       val league = leagueMap[fix.leagueId] ?: leagueMap.values.firstOrNull() ?: return@mapNotNull null
@@ -266,7 +280,9 @@ class BetculatorViewModel(application: Application) : AndroidViewModel(applicati
       null
     }
 
-    val settledRecords = base.logs.filter { it.isSettled && it.actualHomeGoals != null && it.actualAwayGoals != null }
+    val settledRecords = base.logs
+      .filter { it.isSettled && it.actualHomeGoals != null && it.actualAwayGoals != null }
+      .sortedBy { it.createdAtMillis }
       .map { log ->
         SettledPredictionRecord(
           probHome = log.probHome,
@@ -277,6 +293,10 @@ class BetculatorViewModel(application: Application) : AndroidViewModel(applicati
           recommendedSelection = log.recommendedSelection,
           recommendedProb = log.recommendedProb,
           recommendedWon = log.recommendedWon ?: false,
+          leagueName = log.leagueName,
+          marketGroup = log.recommendedMarket,
+          loggedOdds = log.recommendedOdds,
+          closingOdds = log.closingOdds,
         )
       }
 
@@ -284,6 +304,12 @@ class BetculatorViewModel(application: Application) : AndroidViewModel(applicati
       records = settledRecords,
       currentMarketBlend = base.prefs.marketCalibrationBlend,
       currentEloAnchor = base.prefs.eloAnchorStrength,
+    )
+
+    val freshnessLabel = computeFeedFreshnessLabel(
+      hasLiveFixtures = hasLiveFixtures,
+      generatedAtUtc = base.prefs.feedGeneratedAtUtc,
+      lastSyncEpochMs = base.prefs.lastSyncEpochMs,
     )
 
     BetculatorUiState(
@@ -299,13 +325,15 @@ class BetculatorViewModel(application: Application) : AndroidViewModel(applicati
       searchQuery = ui.query,
       labState = ui.labState,
       labForecast = labForecast,
-      slipSummary = SlipCalculator.evaluate(ui.slipLegs),
+      slipSummary = SlipCalculator.evaluate(ui.slipLegs, bankroll = base.prefs.virtualBankroll),
       predictionLogs = base.logs,
       pendingLogsCount = base.logs.count { !it.isSettled },
       calibrationSummary = CalibrationCalculator.computeSummary(settledRecords),
       autoTuneRecommendation = autoTune,
       preferences = base.prefs,
       isSyncing = ui.syncing,
+      hasLiveFixtures = hasLiveFixtures,
+      feedFreshnessLabel = freshnessLabel,
     )
   }.stateIn(
     scope = viewModelScope,
@@ -387,6 +415,7 @@ class BetculatorViewModel(application: Application) : AndroidViewModel(applicati
   fun toggleWatchlist(fixture: FixtureEntity) {
     viewModelScope.launch {
       repository.toggleWatchlist(fixture.id, fixture.isWatchlisted)
+      BetculatorWidgetProvider.requestUpdate(getApplication())
       val msg = if (fixture.isWatchlisted) "Removed from Saved" else "Saved match"
       _snackbarEvents.tryEmit(msg)
     }
@@ -434,26 +463,73 @@ class BetculatorViewModel(application: Application) : AndroidViewModel(applicati
   }
 
   fun toggleSlipLeg(leg: SlipLeg) {
-    var added = false
-    slipLegsFlow.update { current ->
-      if (current.any { it.id == leg.id }) {
-        current.filterNot { it.id == leg.id }
-      } else {
-        added = true
-        // Replace any existing leg on the same match to avoid correlated same-game distortion
-        current.filterNot { it.matchLabel == leg.matchLabel } + leg
-      }
+    viewModelScope.launch {
+      val added = repository.toggleSlipLeg(leg)
+      _snackbarEvents.tryEmit(if (added) "Added ${leg.selection} to Slip" else "Removed ${leg.selection} from Slip")
     }
-    _snackbarEvents.tryEmit(if (added) "Added ${leg.selection} to Slip" else "Removed ${leg.selection} from Slip")
   }
 
   fun removeSlipLeg(legId: String) {
-    slipLegsFlow.update { it.filterNot { leg -> leg.id == legId } }
+    viewModelScope.launch {
+      repository.removeSlipLeg(legId)
+    }
   }
 
   fun clearSlip() {
-    slipLegsFlow.value = emptyList()
+    viewModelScope.launch {
+      repository.clearSlip()
+    }
   }
+
+  fun logCurrentSlip() {
+    val summary = uiState.value.slipSummary
+    if (summary.legs.isEmpty()) return
+    viewModelScope.launch {
+      repository.logFullSlip(summary)
+      _snackbarEvents.tryEmit("Logged ${summary.legs.size}-leg slip to Stats")
+    }
+  }
+
+  fun buildLabShareText(): String? {
+    val fc = uiState.value.labForecast ?: return null
+    val rec = fc.topRecommendation
+    val p1 = String.format(Locale.US, "%.0f%%", fc.probHomeWin * 100.0)
+    val px = String.format(Locale.US, "%.0f%%", fc.probDraw * 100.0)
+    val p2 = String.format(Locale.US, "%.0f%%", fc.probAwayWin * 100.0)
+    val o25 = String.format(Locale.US, "%.0f%%", fc.probOver25 * 100.0)
+    val btts = String.format(Locale.US, "%.0f%%", fc.probBttsYes * 100.0)
+    val fairOdds = 1.0 / rec.modelProbability.coerceIn(0.02, 0.99)
+    val edgeStr = rec.edgePct?.let { String.format(Locale.US, " (%+.1f%% Edge)", it) } ?: ""
+    return buildString {
+      appendLine("Betculator Analysis • ${fc.league.name}")
+      appendLine("${fc.homeTeam.name} vs ${fc.awayTeam.name}")
+      appendLine("Proj xG: ${fc.lambdaHome.fmt2()} – ${fc.lambdaAway.fmt2()} | Elo: ${fc.homeTeam.eloRating.toInt()} vs ${fc.awayTeam.eloRating.toInt()}")
+      appendLine("1X2: $p1 / $px / $p2 • O2.5: $o25 • BTTS: $btts")
+      appendLine("Top Highlight: ${rec.selection} (${String.format(Locale.US, "%.1f%%", rec.modelProbability * 100.0)}, Fair @${fairOdds.fmt2()})$edgeStr")
+      append("Confidence: ${fc.volatility.confidenceScore}% (${fc.volatility.level.label})")
+    }
+  }
+
+  fun buildSlipShareText(): String? {
+    val s = uiState.value.slipSummary
+    if (s.legs.isEmpty()) return null
+    return buildString {
+      appendLine("Betculator Slip Lab (${s.legs.size} Legs • ${s.riskTier.label})")
+      s.legs.forEachIndexed { idx, leg ->
+        val p = String.format(Locale.US, "%.1f%%", leg.modelProbability * 100.0)
+        val o = leg.decimalOdds?.let { " @${it.fmt2()}" } ?: ""
+        appendLine("${idx + 1}. ${leg.matchLabel} — ${leg.selection} ($p$o)")
+      }
+      appendLine("Combined Model Prob: ${String.format(Locale.US, "%.1f%%", s.combinedModelProb * 100.0)} | Fair @${s.combinedFairOdds.fmt2()}")
+      s.combinedEvPct?.let { appendLine("Expected Value: ${String.format(Locale.US, "%+.1f%%", it)}") }
+      if (s.quarterKellyStake > 0.0) {
+        append("¼-Kelly Sizing: ${String.format(Locale.US, "%.2f", s.quarterKellyStake)} (${String.format(Locale.US, "%.1f%%", s.quarterKellyPct)} of bankroll)")
+      }
+    }
+  }
+
+  fun exportLogsCsv(): String = repository.buildPredictionLogsCsv(uiState.value.predictionLogs)
+  fun exportLogsJson(): String = repository.buildPredictionLogsJson(uiState.value.predictionLogs)
 
   // --- Match Lab State & Custom Teams ---
 
@@ -730,6 +806,10 @@ class BetculatorViewModel(application: Application) : AndroidViewModel(applicati
     viewModelScope.launch {
       isSyncingFlow.value = true
       val res = repository.syncSharedCacheFeed(url)
+      BetculatorWidgetProvider.requestUpdate(getApplication())
+      if (res.success) {
+        BetculatorNotificationHelper.evaluateAndNotify(getApplication(), repository)
+      }
       isSyncingFlow.value = false
       _snackbarEvents.tryEmit("${res.provider}: ${res.message}")
     }
@@ -769,6 +849,29 @@ class BetculatorViewModel(application: Application) : AndroidViewModel(applicati
   fun setThemeMode(mode: ThemeMode) = repository.preferencesStore.setThemeMode(mode)
   fun setAccentTheme(accent: AppAccentTheme) = repository.preferencesStore.setAccentTheme(accent)
   fun dismissDisclaimer() = repository.preferencesStore.dismissDisclaimer()
+
+  fun togglePinnedLeague(leagueId: String) {
+    repository.preferencesStore.togglePinnedLeague(leagueId)
+  }
+
+  fun setHideDemoFixturesWhenLive(hide: Boolean) {
+    repository.preferencesStore.setHideDemoFixturesWhenLive(hide)
+    BetculatorWidgetProvider.requestUpdate(getApplication())
+  }
+
+  fun setVirtualBankroll(bankroll: Double) {
+    repository.preferencesStore.setVirtualBankroll(bankroll)
+  }
+
+  fun setNotificationsEnabled(enabled: Boolean) {
+    repository.preferencesStore.setNotificationsEnabled(enabled)
+    if (enabled) {
+      BetculatorNotificationHelper.ensureChannel(getApplication())
+      _snackbarEvents.tryEmit("Match kickoff, injury & value alerts enabled")
+    } else {
+      _snackbarEvents.tryEmit("Match alerts paused")
+    }
+  }
 
   fun syncFootballData(competitionCode: String, leagueId: String) {
     viewModelScope.launch {
@@ -893,6 +996,25 @@ class BetculatorViewModel(application: Application) : AndroidViewModel(applicati
   }
 
   private fun Double.fmt2(): String = String.format(Locale.US, "%.2f", this)
+
+  private fun computeFeedFreshnessLabel(
+    hasLiveFixtures: Boolean,
+    generatedAtUtc: String,
+    lastSyncEpochMs: Long,
+  ): String {
+    if (!hasLiveFixtures) return "Offline Demo"
+    val refInstant = runCatching {
+      if (generatedAtUtc.isNotBlank()) OffsetDateTime.parse(generatedAtUtc).toInstant() else null
+    }.getOrNull() ?: if (lastSyncEpochMs > 0L) Instant.ofEpochMilli(lastSyncEpochMs) else null
+    if (refInstant == null) return "Live Feed"
+    val mins = Duration.between(refInstant, Instant.now()).toMinutes().coerceAtLeast(0L)
+    return when {
+      mins < 5L -> "Live • Just now"
+      mins < 60L -> "Live • ${mins}m ago"
+      mins < 24 * 60L -> "Live • ${mins / 60L}h ago"
+      else -> "Live • ${mins / (24 * 60L)}d ago"
+    }
+  }
 
   private data class BaseData(
     val leagues: List<LeagueParams>,

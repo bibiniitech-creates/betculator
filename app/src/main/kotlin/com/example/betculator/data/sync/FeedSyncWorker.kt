@@ -9,6 +9,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.betculator.data.BetculatorRepository
+import com.example.betculator.widget.BetculatorWidgetProvider
 import java.util.concurrent.TimeUnit
 
 /**
@@ -30,6 +31,10 @@ class FeedSyncWorker(
     }
 
     val syncResult = repository.syncSharedCacheFeed(prefs.sharedFeedUrl)
+    BetculatorWidgetProvider.requestUpdate(applicationContext)
+    if (syncResult.success) {
+      BetculatorNotificationHelper.evaluateAndNotify(applicationContext, repository)
+    }
     return if (syncResult.success) Result.success() else Result.retry()
   }
 }

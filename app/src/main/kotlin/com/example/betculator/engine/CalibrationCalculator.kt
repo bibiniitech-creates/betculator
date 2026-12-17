@@ -13,6 +13,10 @@ data class SettledPredictionRecord(
   val recommendedSelection: String,
   val recommendedProb: Double,
   val recommendedWon: Boolean,
+  val leagueName: String = "General",
+  val marketGroup: String = "1X2",
+  val loggedOdds: Double? = null,
+  val closingOdds: Double? = null,
 )
 
 data class CalibrationBucket(
@@ -24,6 +28,15 @@ data class CalibrationBucket(
   val observedHitRate: Double,
 )
 
+data class SegmentPerformance(
+  val name: String,
+  val count: Int,
+  val hitRate: Double,
+  val brierScore: Double,
+  val flatStakeRoiPct: Double,
+  val unitsProfitLoss: Double,
+)
+
 data class CalibrationSummary(
   val settledCount: Int,
   val brierScore: Double,
@@ -32,6 +45,12 @@ data class CalibrationSummary(
   val top1X2HitRate: Double,
   val recommendedPickHitRate: Double,
   val buckets: List<CalibrationBucket>,
+  val totalUnitsPl: Double = 0.0,
+  val flatStakeRoiPct: Double = 0.0,
+  val cumulativePlSeries: List<Double> = emptyList(),
+  val avgClvPct: Double? = null,
+  val byLeague: List<SegmentPerformance> = emptyList(),
+  val byMarket: List<SegmentPerformance> = emptyList(),
 )
 
 data class AutoTuneRecommendation(
@@ -52,6 +71,7 @@ data class AutoTuneRecommendation(
  * - Ranked Probability Score (RPS, football gold standard; <0.20 = strong)
  * - Log Loss (penalizes overconfident misses)
  * - Calibration Buckets (Predicted probability vs actual observed frequency)
+ * - Per-League & Per-Market hit rate, Brier, simulated flat-stake ROI/P&L, and Closing Line Value (CLV)
  */
 object CalibrationCalculator {
 
@@ -74,7 +94,12 @@ object CalibrationCalculator {
     var top1X2Hits = 0
     var recHits = 0
 
-    // Collect (predictedProb, didOccur) pairs across all 3 outcomes for clean calibration curve
+    var totalUnitsPl = 0.0
+    var oddsTrackedCount = 0
+    val cumulativePl = mutableListOf(0.0)
+    var clvSum = 0.0
+    var clvCount = 0
+
     val calibrationSamples = mutableListOf<Pair<Double, Boolean>>()
 
     for (rec in records) {
@@ -82,11 +107,9 @@ object CalibrationCalculator {
       val oD = if (rec.actualHomeGoals == rec.actualAwayGoals) 1.0 else 0.0
       val oA = if (rec.actualHomeGoals < rec.actualAwayGoals) 1.0 else 0.0
 
-      // 3-way Brier Score: sum((p_i - o_i)^2)
       val brier = (rec.probHome - oH).pow(2) + (rec.probDraw - oD).pow(2) + (rec.probAway - oA).pow(2)
       brierSum += brier
 
-      // Ranked Probability Score (ordered outcomes: Home, Draw, Away)
       val cumP1 = rec.probHome
       val cumO1 = oH
       val cumP2 = rec.probHome + rec.probDraw
@@ -94,7 +117,6 @@ object CalibrationCalculator {
       val rps = 0.5 * ((cumP1 - cumO1).pow(2) + (cumP2 - cumO2).pow(2))
       rpsSum += rps
 
-      // Log Loss on realized outcome
       val actualProb = when {
         oH == 1.0 -> rec.probHome
         oD == 1.0 -> rec.probDraw
@@ -102,7 +124,6 @@ object CalibrationCalculator {
       }.coerceIn(1e-4, 1.0)
       logLossSum += -ln(actualProb)
 
-      // Top 1X2 hit check
       val predictedMaxIsHome = rec.probHome >= rec.probDraw && rec.probHome >= rec.probAway
       val predictedMaxIsDraw = rec.probDraw > rec.probHome && rec.probDraw >= rec.probAway
       val hit1X2 = (predictedMaxIsHome && oH == 1.0) ||
@@ -110,6 +131,19 @@ object CalibrationCalculator {
         (!predictedMaxIsHome && !predictedMaxIsDraw && oA == 1.0)
       if (hit1X2) top1X2Hits++
       if (rec.recommendedWon) recHits++
+
+      val odds = rec.loggedOdds
+      if (odds != null && odds > 1.01) {
+        val delta = if (rec.recommendedWon) (odds - 1.0) else -1.0
+        totalUnitsPl += delta
+        oddsTrackedCount++
+        cumulativePl.add(totalUnitsPl)
+      }
+      val closing = rec.closingOdds
+      if (odds != null && odds > 1.01 && closing != null && closing > 1.01) {
+        clvSum += ((odds / closing) - 1.0) * 100.0
+        clvCount++
+      }
 
       calibrationSamples.add(rec.probHome to (oH == 1.0))
       calibrationSamples.add(rec.probDraw to (oD == 1.0))
@@ -139,7 +173,12 @@ object CalibrationCalculator {
       )
     }
 
+    val byLeague = computeSegmentBreakdown(records) { it.leagueName.ifBlank { "General" } }
+    val byMarket = computeSegmentBreakdown(records) { it.marketGroup.ifBlank { "1X2" } }
+
     val n = max(1, records.size).toDouble()
+    val roiPct = if (oddsTrackedCount > 0) (totalUnitsPl / oddsTrackedCount) * 100.0 else 0.0
+
     return CalibrationSummary(
       settledCount = records.size,
       brierScore = brierSum / n,
@@ -148,7 +187,47 @@ object CalibrationCalculator {
       top1X2HitRate = top1X2Hits / n,
       recommendedPickHitRate = recHits / n,
       buckets = buckets,
+      totalUnitsPl = totalUnitsPl,
+      flatStakeRoiPct = roiPct,
+      cumulativePlSeries = if (oddsTrackedCount > 0) cumulativePl else emptyList(),
+      avgClvPct = if (clvCount > 0) clvSum / clvCount else null,
+      byLeague = byLeague,
+      byMarket = byMarket,
     )
+  }
+
+  private fun computeSegmentBreakdown(
+    records: List<SettledPredictionRecord>,
+    keySelector: (SettledPredictionRecord) -> String,
+  ): List<SegmentPerformance> {
+    return records.groupBy(keySelector)
+      .map { (name, items) ->
+        val n = items.size
+        val hits = items.count { it.recommendedWon }
+        var brierSum = 0.0
+        var pl = 0.0
+        var oddsCount = 0
+        for (r in items) {
+          val oH = if (r.actualHomeGoals > r.actualAwayGoals) 1.0 else 0.0
+          val oD = if (r.actualHomeGoals == r.actualAwayGoals) 1.0 else 0.0
+          val oA = if (r.actualHomeGoals < r.actualAwayGoals) 1.0 else 0.0
+          brierSum += (r.probHome - oH).pow(2) + (r.probDraw - oD).pow(2) + (r.probAway - oA).pow(2)
+          val odds = r.loggedOdds
+          if (odds != null && odds > 1.01) {
+            pl += if (r.recommendedWon) (odds - 1.0) else -1.0
+            oddsCount++
+          }
+        }
+        SegmentPerformance(
+          name = name,
+          count = n,
+          hitRate = hits.toDouble() / max(1, n),
+          brierScore = brierSum / max(1, n),
+          flatStakeRoiPct = if (oddsCount > 0) (pl / oddsCount) * 100.0 else 0.0,
+          unitsProfitLoss = pl,
+        )
+      }
+      .sortedWith(compareByDescending<SegmentPerformance> { it.count }.thenByDescending { it.flatStakeRoiPct })
   }
 
   /**
@@ -179,9 +258,6 @@ object CalibrationCalculator {
     var bestAlpha = 1.0
     var bestSummary = baseline
 
-    // Grid search probability temperature alpha in [0.60 .. 1.30]
-    // alpha < 1.0 softens overconfident probabilities toward uniform/market consensus
-    // alpha > 1.0 sharpens underconfident probabilities
     val candidates = listOf(0.65, 0.75, 0.85, 0.92, 1.00, 1.08, 1.18, 1.28)
     for (alpha in candidates) {
       val scaled = records.map { r ->

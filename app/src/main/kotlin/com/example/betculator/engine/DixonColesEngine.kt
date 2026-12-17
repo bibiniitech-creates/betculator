@@ -352,6 +352,8 @@ object DixonColesEngine {
       context = context,
     )
 
+    val extendedMarkets = computeExtendedMarkets(matrix)
+
     return MatchForecast(
       homeTeam = homeTeam,
       awayTeam = awayTeam,
@@ -390,6 +392,101 @@ object DixonColesEngine {
       halves = halvesForecast,
       corners = cornersForecast,
       bookings = bookingsForecast,
+      extendedMarkets = extendedMarkets,
+    )
+  }
+
+  private fun computeExtendedMarkets(matrix: List<List<Double>>): ExtendedMarketsForecast {
+    var homeWin = 0.0
+    var draw = 0.0
+    var awayWin = 0.0
+    var homeBy1 = 0.0
+    var homeBy2Plus = 0.0
+    var awayBy1 = 0.0
+    var awayBy2Plus = 0.0
+
+    var homeO05 = 0.0
+    var homeO15 = 0.0
+    var awayO05 = 0.0
+    var awayO15 = 0.0
+    var homeCs = 0.0
+    var awayCs = 0.0
+    var homeWtn = 0.0
+    var awayWtn = 0.0
+
+    var p1xU35 = 0.0
+    var px2U35 = 0.0
+    var p1xO15 = 0.0
+    var px2O15 = 0.0
+    var pHomeO15 = 0.0
+    var pAwayO15 = 0.0
+    var pBttsO25 = 0.0
+
+    for (h in 0..MAX_GOALS) {
+      for (a in 0..MAX_GOALS) {
+        val p = matrix[h][a]
+        val diff = h - a
+        val tot = h + a
+        when {
+          diff > 0 -> homeWin += p
+          diff == 0 -> draw += p
+          else -> awayWin += p
+        }
+        if (diff == 1) homeBy1 += p
+        if (diff >= 2) homeBy2Plus += p
+        if (diff == -1) awayBy1 += p
+        if (diff <= -2) awayBy2Plus += p
+
+        if (h >= 1) homeO05 += p
+        if (h >= 2) homeO15 += p
+        if (a >= 1) awayO05 += p
+        if (a >= 2) awayO15 += p
+        if (a == 0) homeCs += p
+        if (h == 0) awayCs += p
+        if (h >= 1 && a == 0) homeWtn += p
+        if (a >= 1 && h == 0) awayWtn += p
+
+        if (h >= a && tot <= 3) p1xU35 += p
+        if (a >= h && tot <= 3) px2U35 += p
+        if (h >= a && tot >= 2) p1xO15 += p
+        if (a >= h && tot >= 2) px2O15 += p
+        if (h > a && tot >= 2) pHomeO15 += p
+        if (a > h && tot >= 2) pAwayO15 += p
+        if (h >= 1 && a >= 1 && tot >= 3) pBttsO25 += p
+      }
+    }
+
+    val nonHomeBy1 = max(1e-6, 1.0 - homeBy1)
+    val nonAwayBy1 = max(1e-6, 1.0 - awayBy1)
+
+    return ExtendedMarketsForecast(
+      homeAhMinus05 = homeWin.coerceIn(0.0, 1.0),
+      homeAhMinus10 = (homeBy2Plus / nonHomeBy1).coerceIn(0.0, 1.0),
+      homeAhMinus15 = homeBy2Plus.coerceIn(0.0, 1.0),
+      homeAhPlus05 = (homeWin + draw).coerceIn(0.0, 1.0),
+      homeAhPlus10 = ((homeWin + draw) / nonAwayBy1).coerceIn(0.0, 1.0),
+      homeAhPlus15 = (1.0 - awayBy2Plus).coerceIn(0.0, 1.0),
+      awayAhMinus05 = awayWin.coerceIn(0.0, 1.0),
+      awayAhMinus10 = (awayBy2Plus / nonAwayBy1).coerceIn(0.0, 1.0),
+      awayAhMinus15 = awayBy2Plus.coerceIn(0.0, 1.0),
+      awayAhPlus05 = (awayWin + draw).coerceIn(0.0, 1.0),
+      awayAhPlus10 = ((awayWin + draw) / nonHomeBy1).coerceIn(0.0, 1.0),
+      awayAhPlus15 = (1.0 - homeBy2Plus).coerceIn(0.0, 1.0),
+      homeOver05 = homeO05.coerceIn(0.0, 1.0),
+      homeOver15 = homeO15.coerceIn(0.0, 1.0),
+      awayOver05 = awayO05.coerceIn(0.0, 1.0),
+      awayOver15 = awayO15.coerceIn(0.0, 1.0),
+      homeCleanSheet = homeCs.coerceIn(0.0, 1.0),
+      awayCleanSheet = awayCs.coerceIn(0.0, 1.0),
+      homeWinToNil = homeWtn.coerceIn(0.0, 1.0),
+      awayWinToNil = awayWtn.coerceIn(0.0, 1.0),
+      prob1XAndUnder35 = p1xU35.coerceIn(0.0, 1.0),
+      probX2AndUnder35 = px2U35.coerceIn(0.0, 1.0),
+      prob1XAndOver15 = p1xO15.coerceIn(0.0, 1.0),
+      probX2AndOver15 = px2O15.coerceIn(0.0, 1.0),
+      probHomeWinAndOver15 = pHomeO15.coerceIn(0.0, 1.0),
+      probAwayWinAndOver15 = pAwayO15.coerceIn(0.0, 1.0),
+      probBttsAndOver25 = pBttsO25.coerceIn(0.0, 1.0),
     )
   }
 

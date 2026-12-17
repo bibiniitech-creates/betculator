@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -84,6 +86,7 @@ private val MATCH_DAY_OPTIONS = listOf(
 fun FixturesScreen(
   state: BetculatorUiState,
   onSelectLeague: (String) -> Unit,
+  onTogglePinLeague: (String) -> Unit,
   onSelectDay: (String) -> Unit,
   onSelectPreset: (SmartMatchPreset) -> Unit,
   onSearchChange: (String) -> Unit,
@@ -98,6 +101,9 @@ fun FixturesScreen(
   val primary = MaterialTheme.colorScheme.primary
   val secondary = MaterialTheme.colorScheme.secondary
   val slipIds = remember(state.slipSummary.legs) { state.slipSummary.legs.map { it.id }.toSet() }
+  val pinnedLeagues = remember(state.leagues, state.preferences.pinnedLeagueIds) {
+    state.leagues.filter { it.id in state.preferences.pinnedLeagueIds }
+  }
 
   if (showLeagueBrowser) {
     LeagueBrowserDialog(
@@ -105,6 +111,8 @@ fun FixturesScreen(
       leagues = state.leagues,
       selectedLeagueId = state.selectedLeagueFilter,
       includeAllOption = true,
+      pinnedLeagueIds = state.preferences.pinnedLeagueIds,
+      onTogglePin = onTogglePinLeague,
       onDismiss = { showLeagueBrowser = false },
       onSelect = { leagueId ->
         onSelectLeague(leagueId)
@@ -131,11 +139,30 @@ fun FixturesScreen(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = "Betculator",
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-            color = MaterialTheme.colorScheme.onBackground,
-          )
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text(
+              text = "Betculator",
+              style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+              color = MaterialTheme.colorScheme.onBackground,
+            )
+            val badgeTint = if (state.hasLiveFixtures) primary else PitchAmber
+            Surface(
+              shape = RoundedCornerShape(999.dp),
+              color = badgeTint.copy(alpha = 0.14f),
+              border = BorderStroke(1.dp, badgeTint.copy(alpha = 0.4f)),
+            ) {
+              Text(
+                text = state.feedFreshnessLabel,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = badgeTint,
+                maxLines = 1,
+              )
+            }
+          }
           Text(
             text = "${state.filteredFixtures.size} matches • ${state.leagues.size} leagues",
             style = MaterialTheme.typography.bodySmall,
@@ -189,6 +216,56 @@ fun FixturesScreen(
         singleLine = true,
         shape = RoundedCornerShape(14.dp),
       )
+    }
+
+    // Quick Pinned Favorite Leagues strip
+    if (pinnedLeagues.isNotEmpty()) {
+      item {
+        LazyRow(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          item {
+            val allSel = state.selectedLeagueFilter == "ALL"
+            FilterChip(
+              selected = allSel,
+              onClick = { onSelectLeague("ALL") },
+              label = {
+                Text(
+                  text = "All Leagues",
+                  style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (allSel) FontWeight.Bold else FontWeight.Medium),
+                )
+              },
+            )
+          }
+          items(pinnedLeagues, key = { "pin_${it.id}" }) { lg ->
+            val selected = state.selectedLeagueFilter == lg.id
+            FilterChip(
+              selected = selected,
+              onClick = { onSelectLeague(if (selected) "ALL" else lg.id) },
+              leadingIcon = {
+                Icon(
+                  imageVector = Icons.Default.Star,
+                  contentDescription = null,
+                  tint = if (selected) primary else PitchAmber,
+                  modifier = Modifier.size(14.dp),
+                )
+              },
+              label = {
+                Text(
+                  text = lg.name,
+                  style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
+                  maxLines = 1,
+                )
+              },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = primary.copy(alpha = 0.20f),
+                selectedLabelColor = primary,
+              ),
+            )
+          }
+        }
+      }
     }
 
     // One-Tap Smart Filter Presets
@@ -304,6 +381,8 @@ fun LeagueBrowserDialog(
   leagues: List<LeagueParams>,
   selectedLeagueId: String,
   includeAllOption: Boolean,
+  pinnedLeagueIds: Set<String> = emptySet(),
+  onTogglePin: ((String) -> Unit)? = null,
   onDismiss: () -> Unit,
   onSelect: (String) -> Unit,
 ) {
@@ -312,14 +391,14 @@ fun LeagueBrowserDialog(
   val primary = MaterialTheme.colorScheme.primary
   val regions = listOf("ALL" to "All", "Africa" to "Africa", "Europe" to "Europe", "Americas" to "Americas", "Asia" to "Asia & Aus")
 
-  val filtered = remember(leagues, query, regionFilter) {
+  val filtered = remember(leagues, query, regionFilter, pinnedLeagueIds) {
     val q = query.trim().lowercase()
     leagues.filter { lg ->
       val region = SeedDataProvider.leagueRegionById[lg.id] ?: "Europe"
       val regOk = regionFilter == "ALL" || region == regionFilter
       val qOk = q.isEmpty() || lg.name.lowercase().contains(q) || lg.country.lowercase().contains(q)
       regOk && qOk
-    }
+    }.sortedByDescending { it.id in pinnedLeagueIds }
   }
 
   AlertDialog(
@@ -402,12 +481,26 @@ fun LeagueBrowserDialog(
                     maxLines = 1,
                   )
                 }
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
                   text = "+${lg.eloHomeAdvantage.toInt()} Elo",
                   style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                   color = primary,
                 )
+                if (onTogglePin != null) {
+                  val pinned = lg.id in pinnedLeagueIds
+                  IconButton(
+                    onClick = { onTogglePin(lg.id) },
+                    modifier = Modifier.size(30.dp),
+                  ) {
+                    Icon(
+                      imageVector = if (pinned) Icons.Default.Star else Icons.Default.StarBorder,
+                      contentDescription = if (pinned) "Unpin league" else "Pin league",
+                      tint = if (pinned) PitchAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                      modifier = Modifier.size(18.dp),
+                    )
+                  }
+                }
               }
             }
           }

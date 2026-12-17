@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -46,6 +47,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.betculator.ui.components.SlipLabDialog
 import com.example.betculator.ui.components.num2
 import com.example.betculator.ui.components.pct1
+import com.example.betculator.ui.components.sharePlainText
 import com.example.betculator.ui.screens.CalibrationScreen
 import com.example.betculator.ui.screens.FixturesScreen
 import com.example.betculator.ui.screens.MatchLabScreen
@@ -62,6 +64,7 @@ private data class NavTab(
 fun BetculatorApp(
   viewModel: BetculatorViewModel = viewModel(),
 ) {
+  val context = LocalContext.current
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
   val backStack by viewModel.tabBackStack.collectAsStateWithLifecycle()
@@ -96,6 +99,15 @@ fun BetculatorApp(
     SlipLabDialog(
       summary = uiState.slipSummary,
       onRemoveLeg = viewModel::removeSlipLeg,
+      onLogSlip = {
+        viewModel.logCurrentSlip()
+        showSlipDialog = false
+      },
+      onShareSlip = {
+        viewModel.buildSlipShareText()?.let { text ->
+          sharePlainText(context, "Share Slip Lab", text)
+        }
+      },
       onClearAll = viewModel::clearSlip,
       onDismiss = { showSlipDialog = false },
     )
@@ -217,6 +229,7 @@ fun BetculatorApp(
         0 -> FixturesScreen(
           state = uiState,
           onSelectLeague = viewModel::setLeagueFilter,
+          onTogglePinLeague = viewModel::togglePinnedLeague,
           onSelectDay = viewModel::setDayFilter,
           onSelectPreset = viewModel::setSmartPreset,
           onSearchChange = viewModel::setSearchQuery,
@@ -244,6 +257,11 @@ fun BetculatorApp(
           onQuickPasteOdds = viewModel::quickPasteOddsLine,
           onResetModifiers = viewModel::resetLabModifiers,
           onLogPrediction = viewModel::logCurrentLabPrediction,
+          onShareForecast = {
+            viewModel.buildLabShareText()?.let { text ->
+              sharePlainText(context, "Share Match Forecast", text)
+            }
+          },
           onToggleLabPickInSlip = viewModel::toggleLabPickInSlip,
         )
         2 -> WatchlistScreen(
@@ -259,6 +277,8 @@ fun BetculatorApp(
           onSettlePrediction = viewModel::settlePrediction,
           onDeleteLog = viewModel::deletePredictionLog,
           onApplyAutoTune = viewModel::applyAutoTune,
+          onExportCsv = { sharePlainText(context, "Export Betculator CSV", viewModel.exportLogsCsv()) },
+          onExportJson = { sharePlainText(context, "Export Betculator JSON", viewModel.exportLogsJson()) },
         )
         4 -> SyncSettingsScreen(
           state = uiState,
@@ -273,6 +293,9 @@ fun BetculatorApp(
           onSaveSharedFeedUrl = viewModel::saveSharedFeedUrl,
           onSyncSharedFeed = viewModel::syncSharedCacheFeed,
           onSetAutoSyncEnabled = viewModel::setAutoSyncEnabled,
+          onSetHideDemoWhenLive = viewModel::setHideDemoFixturesWhenLive,
+          onSetVirtualBankroll = viewModel::setVirtualBankroll,
+          onSetNotificationsEnabled = viewModel::setNotificationsEnabled,
           onSaveApiKeys = viewModel::saveApiKeys,
           onSyncFootballData = viewModel::syncFootballData,
           onSyncApiFootball = viewModel::syncApiFootball,

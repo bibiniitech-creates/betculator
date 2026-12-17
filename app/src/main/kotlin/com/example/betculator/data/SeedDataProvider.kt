@@ -482,6 +482,8 @@ object SeedDataProvider {
     awayRestDays = aRest,
     awayLongTravel = awayTravel,
     researchNote = note,
+    kickoffEpochMs = 0L,
+    isSeeded = true,
   )
 
   /**

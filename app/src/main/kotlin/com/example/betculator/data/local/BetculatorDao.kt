@@ -70,11 +70,25 @@ interface BetculatorDao {
     awayGa: Double,
   )
 
-  @Query("SELECT * FROM fixtures ORDER BY id ASC")
+  @Query(
+    """
+    SELECT * FROM fixtures
+    ORDER BY
+      CASE WHEN kickoffEpochMs > 0 THEN 0 ELSE 1 END ASC,
+      kickoffEpochMs ASC,
+      id ASC
+    """,
+  )
   fun observeFixtures(): Flow<List<FixtureEntity>>
 
   @Query("SELECT * FROM fixtures")
   suspend fun getFixturesSnapshot(): List<FixtureEntity>
+
+  @Query("SELECT id FROM fixtures WHERE isWatchlisted = 1")
+  suspend fun getWatchlistedFixtureIds(): List<String>
+
+  @Query("DELETE FROM fixtures WHERE isSeeded = 0 AND kickoffEpochMs > 0 AND kickoffEpochMs < :cutoffEpochMs AND isWatchlisted = 0")
+  suspend fun deleteExpiredLiveFixtures(cutoffEpochMs: Long)
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsertFixtures(fixtures: List<FixtureEntity>)
@@ -138,4 +152,25 @@ interface BetculatorDao {
 
   @Query("DELETE FROM prediction_logs WHERE id = :logId")
   suspend fun deletePredictionLog(logId: Long)
+
+  @Query("UPDATE prediction_logs SET closingOdds = :closingOdds WHERE id = :logId")
+  suspend fun updateLogClosingOdds(logId: Long, closingOdds: Double)
+
+  @Query("SELECT * FROM slip_legs ORDER BY addedAtMillis ASC")
+  fun observeSlipLegs(): Flow<List<SlipLegEntity>>
+
+  @Query("SELECT * FROM slip_legs ORDER BY addedAtMillis ASC")
+  suspend fun getSlipLegsSnapshot(): List<SlipLegEntity>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertSlipLeg(leg: SlipLegEntity)
+
+  @Query("DELETE FROM slip_legs WHERE id = :legId")
+  suspend fun deleteSlipLeg(legId: String)
+
+  @Query("DELETE FROM slip_legs WHERE matchLabel = :matchLabel")
+  suspend fun deleteSlipLegsByMatch(matchLabel: String)
+
+  @Query("DELETE FROM slip_legs")
+  suspend fun clearSlipLegs()
 }

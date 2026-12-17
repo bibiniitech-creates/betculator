@@ -41,7 +41,16 @@ data class AppPreferences(
   val lastSyncEpochMs: Long = 0L,
   val autoSyncEnabled: Boolean = true,
   val disclaimerDismissed: Boolean = false,
+  val pinnedLeagueIds: Set<String> = DEFAULT_PINNED_LEAGUES,
+  val hideDemoFixturesWhenLive: Boolean = true,
+  val virtualBankroll: Double = 1000.0,
+  val notificationsEnabled: Boolean = false,
+  val feedGeneratedAtUtc: String = "",
 ) {
+  companion object {
+    val DEFAULT_PINNED_LEAGUES = setOf("gpl", "epl", "ucl", "laliga", "seriea")
+  }
+
   fun toAccuracyConfig(): ModelAccuracyConfig = ModelAccuracyConfig(
     xgBlendWeight = xgBlendWeight,
     marketCalibrationBlend = marketCalibrationBlend,
@@ -82,6 +91,12 @@ class PreferencesStore(context: Context) {
     lastSyncEpochMs = prefs.getLong(KEY_LAST_SYNC_EPOCH, 0L),
     autoSyncEnabled = prefs.getBoolean(KEY_AUTO_SYNC_ENABLED, true),
     disclaimerDismissed = prefs.getBoolean(KEY_DISCLAIMER, false),
+    pinnedLeagueIds = prefs.getStringSet(KEY_PINNED_LEAGUES, null)?.toSet()
+      ?: AppPreferences.DEFAULT_PINNED_LEAGUES,
+    hideDemoFixturesWhenLive = prefs.getBoolean(KEY_HIDE_DEMO_WHEN_LIVE, true),
+    virtualBankroll = prefs.getFloat(KEY_VIRTUAL_BANKROLL, 1000f).toDouble(),
+    notificationsEnabled = prefs.getBoolean(KEY_NOTIFICATIONS_ENABLED, false),
+    feedGeneratedAtUtc = prefs.getString(KEY_FEED_GENERATED_UTC, "") ?: "",
   )
 
   fun setSharedFeedUrl(url: String) {
@@ -160,6 +175,36 @@ class PreferencesStore(context: Context) {
     _state.value = load()
   }
 
+  fun togglePinnedLeague(leagueId: String) {
+    val current = _state.value.pinnedLeagueIds.toMutableSet()
+    if (!current.add(leagueId)) {
+      current.remove(leagueId)
+    }
+    prefs.edit().putStringSet(KEY_PINNED_LEAGUES, current).apply()
+    _state.value = load()
+  }
+
+  fun setHideDemoFixturesWhenLive(hide: Boolean) {
+    prefs.edit().putBoolean(KEY_HIDE_DEMO_WHEN_LIVE, hide).apply()
+    _state.value = load()
+  }
+
+  fun setVirtualBankroll(bankroll: Double) {
+    prefs.edit().putFloat(KEY_VIRTUAL_BANKROLL, bankroll.coerceIn(10.0, 1_000_000.0).toFloat()).apply()
+    _state.value = load()
+  }
+
+  fun setNotificationsEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_NOTIFICATIONS_ENABLED, enabled).apply()
+    _state.value = load()
+  }
+
+  fun setFeedGeneratedAtUtc(isoUtc: String) {
+    if (isoUtc.isBlank()) return
+    prefs.edit().putString(KEY_FEED_GENERATED_UTC, isoUtc.trim()).apply()
+    _state.value = load()
+  }
+
   fun getSeedVersion(): Int = prefs.getInt(KEY_SEED_VERSION, 0)
 
   fun setSeedVersion(version: Int) {
@@ -191,5 +236,10 @@ class PreferencesStore(context: Context) {
     private const val KEY_AUTO_SYNC_ENABLED = "auto_sync_enabled"
     private const val KEY_DISCLAIMER = "disclaimer_dismissed"
     private const val KEY_SEED_VERSION = "seed_data_version"
+    private const val KEY_PINNED_LEAGUES = "pinned_league_ids"
+    private const val KEY_HIDE_DEMO_WHEN_LIVE = "hide_demo_when_live"
+    private const val KEY_VIRTUAL_BANKROLL = "virtual_bankroll"
+    private const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
+    private const val KEY_FEED_GENERATED_UTC = "feed_generated_at_utc"
   }
 }

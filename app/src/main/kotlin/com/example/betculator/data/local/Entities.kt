@@ -115,6 +115,8 @@ data class FixtureEntity(
   val h2hTrendName: String = H2HTrend.BALANCED.name,
   val strictReferee: Boolean = false,
   val researchNote: String = "",
+  val kickoffEpochMs: Long = 0L,
+  val isSeeded: Boolean = false,
 ) {
   fun toOddsInput(): MarketOddsInput = MarketOddsInput(
     homeOdds = homeOdds,
@@ -179,4 +181,16 @@ data class PredictionLogEntity(
   val actualHomeGoals: Int? = null,
   val actualAwayGoals: Int? = null,
   val recommendedWon: Boolean? = null,
+  val closingOdds: Double? = null,
+)
+
+@Entity(tableName = "slip_legs")
+data class SlipLegEntity(
+  @PrimaryKey val id: String,
+  val matchLabel: String,
+  val leagueName: String,
+  val selection: String,
+  val modelProbability: Double,
+  val decimalOdds: Double?,
+  val addedAtMillis: Long = System.currentTimeMillis(),
 )

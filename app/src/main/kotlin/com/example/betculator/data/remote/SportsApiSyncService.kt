@@ -10,6 +10,7 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +42,7 @@ data class FootballDataPayload(
   val teams: List<TeamEntity>,
   val fixtures: List<FixtureEntity>,
   val recentResults: List<FinishedMatchResult> = emptyList(),
+  val generatedAtUtc: String = "",
 )
 
 data class OddsSnapshot(
@@ -151,6 +153,7 @@ object SportsApiSyncService {
 
         val utcDate = m.optString("utcDate", "")
         val kickoff = formatIsoKickoff(utcDate)
+        val kickoffMs = parseIsoEpochMs(utcDate)
         val md = m.optInt("matchday", 0)
         fixtures.add(
           FixtureEntity(
@@ -171,6 +174,8 @@ object SportsApiSyncService {
             openingDrawOdds = null,
             openingAwayOdds = null,
             researchNote = "Synced live from football-data.org",
+            kickoffEpochMs = kickoffMs,
+            isSeeded = false,
           ),
         )
       }
@@ -256,6 +261,7 @@ object SportsApiSyncService {
 
         val dateStr = fixtureObj.optString("date", "")
         val kickoff = formatIsoKickoff(dateStr)
+        val kickoffMs = parseIsoEpochMs(dateStr)
         fixtures.add(
           FixtureEntity(
             id = "apif_${leagueApiId}_${fixtureObj.getInt("id")}",
@@ -275,6 +281,8 @@ object SportsApiSyncService {
             openingDrawOdds = null,
             openingAwayOdds = null,
             researchNote = "Synced live from API-Football",
+            kickoffEpochMs = kickoffMs,
+            isSeeded = false,
           ),
         )
       }
@@ -395,6 +403,7 @@ object SportsApiSyncService {
       val f = fixturesArr.getJSONObject(i)
       val rawDate = f.optString("utcDate", "")
       val kickoff = f.optString("kickoffLabel").ifBlank { formatIsoKickoff(rawDate) }
+      val kickoffMs = parseIsoEpochMs(rawDate)
       fixtures.add(
         FixtureEntity(
           id = f.getString("id"),
@@ -428,6 +437,8 @@ object SportsApiSyncService {
           h2hTrendName = f.optString("h2hTrendName", H2HTrend.BALANCED.name),
           strictReferee = f.optBoolean("strictReferee", false),
           researchNote = f.optString("researchNote", "Synced from shared cache feed"),
+          kickoffEpochMs = kickoffMs,
+          isSeeded = false,
         ),
       )
     }
@@ -456,6 +467,7 @@ object SportsApiSyncService {
       teams = teams,
       fixtures = fixtures,
       recentResults = recentResults,
+      generatedAtUtc = root.optString("generatedAtUtc", ""),
     )
   }
 
@@ -502,13 +514,20 @@ object SportsApiSyncService {
     }
   }
 
+  fun parseIsoEpochMs(isoDate: String): Long {
+    if (isoDate.isBlank()) return 0L
+    return runCatching {
+      OffsetDateTime.parse(isoDate).toInstant().toEpochMilli()
+    }.getOrDefault(0L)
+  }
+
   private fun formatIsoKickoff(isoDate: String): String {
     if (isoDate.isBlank()) return "Upcoming"
     return runCatching {
-      val dt = OffsetDateTime.parse(isoDate)
-      dt.format(DateTimeFormatter.ofPattern("EEE • MM-dd HH:mm 'UTC'", Locale.US))
+      val localDt = OffsetDateTime.parse(isoDate).atZoneSameInstant(ZoneId.systemDefault())
+      localDt.format(DateTimeFormatter.ofPattern("EEE • MM-dd HH:mm", Locale.US))
     }.getOrElse {
-      if (isoDate.length >= 16) "${isoDate.substring(5, 10)} • ${isoDate.substring(11, 16)} UTC" else "Upcoming"
+      if (isoDate.length >= 16) "${isoDate.substring(5, 10)} • ${isoDate.substring(11, 16)}" else "Upcoming"
     }
   }
 
