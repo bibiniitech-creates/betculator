@@ -6,19 +6,20 @@ plugins {
 }
 
 android {
-  namespace = "com.example.betculator"
+  namespace = "com.bibiniitech.betcalculator"
   compileSdk = 37
   defaultConfig {
-    applicationId = "com.example.betculator"
+    applicationId = "com.bibiniitech.betcalculator"
     minSdk = 26
-    targetSdk = 37
+    targetSdk = 36
     versionCode = 1
     versionName = "1.0"
   }
 
   buildTypes {
     release {
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
   }

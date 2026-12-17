@@ -1,1 +1,6 @@
 /build
+/release
+*.aab
+*.apk
+*.jks
+*.keystore
