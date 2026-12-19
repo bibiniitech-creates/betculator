@@ -6,10 +6,10 @@ plugins {
 }
 
 android {
-  namespace = "com.bibiniitech.betcalculator"
+  namespace = "com.bibiniitech.betculator"
   compileSdk = 37
   defaultConfig {
-    applicationId = "com.bibiniitech.betcalculator"
+    applicationId = "com.bibiniitech.betculator"
     minSdk = 26
     targetSdk = 36
     versionCode = 1

@@ -20,14 +20,14 @@
 }
 
 # Keep Android entry points (Activity, AppWidgetProvider, WorkManager Worker)
--keep public class com.bibiniitech.betcalculator.MainActivity
--keep public class com.bibiniitech.betcalculator.widget.BetculatorWidgetProvider
--keep public class com.bibiniitech.betcalculator.data.sync.FeedSyncWorker {
+-keep public class com.bibiniitech.betculator.MainActivity
+-keep public class com.bibiniitech.betculator.widget.BetculatorWidgetProvider
+-keep public class com.bibiniitech.betculator.data.sync.FeedSyncWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
 
 # Keep AndroidViewModel constructor used by Compose viewModel() factory
--keep class com.bibiniitech.betcalculator.ui.BetculatorViewModel {
+-keep class com.bibiniitech.betculator.ui.BetculatorViewModel {
     public <init>(android.app.Application);
 }
 
@@ -37,7 +37,7 @@
 -keep @androidx.room.Dao interface * { *; }
 
 # Keep enums parsed via Enum.valueOf(String) from Room / SharedPreferences / JSON feed
--keepclassmembers enum com.bibiniitech.betcalculator.** {
+-keepclassmembers enum com.bibiniitech.betculator.** {
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }

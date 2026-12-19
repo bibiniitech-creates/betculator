@@ -239,7 +239,7 @@ ODDS_TIER1_COOLDOWN_HOURS = 11       # Tier 1 refreshed up to ~2x/matchday
 ODDS_TIER2_COOLDOWN_HOURS = 22       # Tier 2 refreshed at most 1x/matchday
 ODDS_TIER2_MIN_REMAINING = 60        # Pause Tier 2 if monthly remaining <= 60 credits
 ODDS_HARD_STOP_REMAINING = 15        # Stop all Odds API calls if monthly remaining <= 15
-RECENT_RESULTS_RETENTION_DAYS = 7    # Keep finished results for 7 days for auto-settle
+RECENT_RESULTS_RETENTION_DAYS = 10   # Keep finished results for 10 days for auto-settle & Stats 10d view
 
 
 def http_get_json_with_headers(url: str, headers: dict | None = None) -> tuple[object, dict[str, str]]:
