@@ -62,6 +62,7 @@ data class AutoTuneRecommendation(
   val recommendedMarketBlend: Double,
   val recommendedEdgeThresholdPct: Double,
   val recommendedEloAnchor: Double,
+  val recommendedTemperature: Double = 1.0,
   val summary: String,
 )
 
@@ -251,14 +252,16 @@ object CalibrationCalculator {
         recommendedMarketBlend = currentMarketBlend,
         recommendedEdgeThresholdPct = 3.0,
         recommendedEloAnchor = currentEloAnchor,
+        recommendedTemperature = 1.0,
         summary = "Log & settle at least 5 matches before running Auto-Tune (currently ${records.size}).",
       )
     }
 
     var bestAlpha = 1.0
     var bestSummary = baseline
+    var bestObjective = baseline.brierScore + 2.0 * baseline.rankedProbabilityScore
 
-    val candidates = listOf(0.65, 0.75, 0.85, 0.92, 1.00, 1.08, 1.18, 1.28)
+    val candidates = listOf(0.60, 0.68, 0.75, 0.82, 0.88, 0.94, 1.00, 1.06, 1.12, 1.20, 1.28)
     for (alpha in candidates) {
       val scaled = records.map { r ->
         val pH = r.probHome.coerceAtLeast(1e-4).pow(alpha)
@@ -268,7 +271,9 @@ object CalibrationCalculator {
         r.copy(probHome = pH / norm, probDraw = pD / norm, probAway = pA / norm)
       }
       val eval = computeSummary(scaled)
-      if (eval.brierScore < bestSummary.brierScore - 1e-4) {
+      val objective = eval.brierScore + 2.0 * eval.rankedProbabilityScore
+      if (objective < bestObjective - 1e-4 && eval.brierScore <= bestSummary.brierScore + 1e-4) {
+        bestObjective = objective
         bestSummary = eval
         bestAlpha = alpha
       }
@@ -279,18 +284,18 @@ object CalibrationCalculator {
         val targetBlend = (currentMarketBlend + 0.10).coerceIn(0.20, 0.35)
         Quad(
           targetBlend,
-          0.22,
+          0.20,
           5.0,
-          "History shows slight overconfidence (optimal temperature ${String.format("%.2f", bestAlpha)}). Raising Market Anchor to ${(targetBlend * 100).toInt()}% and Edge Threshold to +5% lowers Brier Score.",
+          "History shows slight overconfidence (optimal temperature ${String.format("%.2f", bestAlpha)}). Applying temperature ${String.format("%.2f", bestAlpha)}, raising Market Anchor to ${(targetBlend * 100).toInt()}%, and Edge Threshold to +5% lowers Brier & RPS.",
         )
       }
       bestAlpha > 1.06 -> {
         val targetBlend = (currentMarketBlend - 0.05).coerceIn(0.05, 0.20)
         Quad(
           targetBlend,
-          0.35,
+          0.32,
           3.0,
-          "Model is slightly conservative (optimal temperature ${String.format("%.2f", bestAlpha)}). Stronger Elo Anchor (35%) with ${(targetBlend * 100).toInt()}% Market Blend sharpens favorites.",
+          "Model is slightly conservative (optimal temperature ${String.format("%.2f", bestAlpha)}). Applying temperature ${String.format("%.2f", bestAlpha)} with stronger Elo Anchor (32%) and ${(targetBlend * 100).toInt()}% Market Blend sharpens favorites.",
         )
       }
       else -> {
@@ -298,7 +303,7 @@ object CalibrationCalculator {
           currentMarketBlend.coerceIn(0.10, 0.20),
           0.22,
           if (baseline.recommendedPickHitRate >= 0.62) 3.0 else 5.0,
-          "Your probability calibration is already well-balanced (Brier ${String.format("%.3f", baseline.brierScore)}). Keeping Balanced Elo & ${(currentMarketBlend * 100).toInt()}% Market Blend.",
+          "Your probability calibration is well-balanced (Brier ${String.format("%.3f", baseline.brierScore)}, temp ${String.format("%.2f", bestAlpha)}). Keeping Balanced Elo & ${(currentMarketBlend * 100).toInt()}% Market Blend.",
         )
       }
     }
@@ -312,6 +317,7 @@ object CalibrationCalculator {
       recommendedMarketBlend = recMarketBlend,
       recommendedEdgeThresholdPct = recThreshold,
       recommendedEloAnchor = recElo,
+      recommendedTemperature = bestAlpha,
       summary = note,
     )
   }

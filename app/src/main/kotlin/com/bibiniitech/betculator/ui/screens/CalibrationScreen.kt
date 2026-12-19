@@ -244,6 +244,11 @@ fun CalibrationScreen(
               color = primary,
             )
             Text(
+              text = "Temperature τ: ${String.format(Locale.US, "%.2f", rec.recommendedTemperature)}  •  Market Blend: ${(rec.recommendedMarketBlend * 100).toInt()}%  •  Elo: ${(rec.recommendedEloAnchor * 100).toInt()}%",
+              style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
               text = rec.summary,
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -18,6 +18,7 @@ Covers ALL 45 leagues in SeedDataProvider.kt while staying safely within free AP
 """
 
 import json
+import math
 import os
 import time
 import urllib.request
@@ -322,6 +323,206 @@ def season_for_league(league_id: str, now_utc: datetime) -> int:
     return now_utc.year if now_utc.month >= 7 else now_utc.year - 1
 
 
+SHARP_BOOKMAKER_WEIGHTS: dict[str, float] = {
+    "pinnacle": 4.0,
+    "betfair_ex_eu": 3.5,
+    "matchbook": 3.0,
+    "betonlineag": 2.0,
+    "marathonbet": 1.8,
+}
+
+# Time-decay half-life (days) for opponent-adjusted venue goal rates
+TIME_DECAY_HALF_LIFE_DAYS = 75.0
+
+
+def infer_tactical_style(
+    home_gf: float,
+    home_ga: float,
+    away_gf: float,
+    away_ga: float,
+    elo_rating: float,
+    base_elo: float = 1700.0,
+) -> str:
+    avg_gf = 0.5 * (home_gf + away_gf)
+    avg_ga = 0.5 * (home_ga + away_ga)
+    away_to_home = away_gf / max(0.45, home_gf)
+    if avg_gf >= 1.65 and avg_ga >= 1.35:
+        return "HIGH_PRESS"
+    if avg_gf <= 1.15 and avg_ga <= 1.15:
+        return "LOW_BLOCK"
+    if away_to_home >= 0.88 and elo_rating < base_elo + 120.0:
+        return "COUNTER_ATTACK"
+    if home_gf >= 1.65 and home_ga <= 0.95 and elo_rating < base_elo + 150.0:
+        return "DIRECT_SET_PIECE"
+    if elo_rating >= base_elo + 80.0 and avg_gf >= 1.50:
+        return "POSSESSION"
+    if avg_ga <= 1.10:
+        return "LOW_BLOCK"
+    return "COUNTER_ATTACK"
+
+
+def enrich_league_teams_from_finished_matches(
+    league_id: str,
+    finished_matches: list[dict],
+    teams_by_id: dict[str, dict],
+    now_utc: datetime,
+) -> None:
+    """
+    Computes sequential goal-margin Elo AND true venue-split, exponentially time-decayed,
+    opponent-adjusted home/away GF & GA directly from the full season's finished matches
+    (zero extra API calls for football-data.org leagues!).
+    """
+    parsed: list[tuple[datetime, str, str, int, int]] = []
+    for fm in finished_matches:
+        ft = (fm.get("score") or {}).get("fullTime") or {}
+        hg, ag = ft.get("home"), ft.get("away")
+        h_id_raw = (fm.get("homeTeam") or {}).get("id")
+        a_id_raw = (fm.get("awayTeam") or {}).get("id")
+        if hg is None or ag is None or h_id_raw is None or a_id_raw is None:
+            continue
+        fdt = parse_iso_utc(fm.get("utcDate", "")) or now_utc
+        hid = f"{league_id}_fd_{h_id_raw}"
+        aid = f"{league_id}_fd_{a_id_raw}"
+        if hid in teams_by_id and aid in teams_by_id:
+            parsed.append((fdt, hid, aid, int(hg), int(ag)))
+
+    if len(parsed) < 10:
+        return
+
+    parsed.sort(key=lambda x: x[0])
+
+    base_elo, def_hgf, _, def_agf, _ = LEAGUE_BASELINE_DEFAULTS.get(
+        league_id, (1700.0, 1.54, 1.05, 1.15, 1.35)
+    )
+    league_home_mean = max(0.75, sum(m[3] for m in parsed) / len(parsed))
+    league_away_mean = max(0.55, sum(m[4] for m in parsed) / len(parsed))
+
+    # Pass 1: Sequential Goal-Margin Elo + raw venue aggregates for opponent adjustment
+    seq_elo: dict[str, float] = {}
+    games_cnt: dict[str, int] = {}
+    form_hist: dict[str, list[str]] = {}
+    raw_h_gf: dict[str, list[int]] = {}
+    raw_h_ga: dict[str, list[int]] = {}
+    raw_a_gf: dict[str, list[int]] = {}
+    raw_a_ga: dict[str, list[int]] = {}
+
+    home_adv_elo = 65.0
+    k_factor = 22.0
+
+    for _, hid, aid, hg, ag in parsed:
+        eh = seq_elo.get(hid, base_elo)
+        ea = seq_elo.get(aid, base_elo)
+        exp_h = 1.0 / (1.0 + 10.0 ** (-((eh + home_adv_elo) - ea) / 400.0))
+        act_h = 1.0 if hg > ag else (0.5 if hg == ag else 0.0)
+        gd = abs(hg - ag)
+        margin_mult = 1.0 if gd <= 1 else (1.5 if gd == 2 else (11.0 + gd) / 8.0)
+        delta = k_factor * margin_mult * (act_h - exp_h)
+        seq_elo[hid] = eh + delta
+        seq_elo[aid] = ea - delta
+        games_cnt[hid] = games_cnt.get(hid, 0) + 1
+        games_cnt[aid] = games_cnt.get(aid, 0) + 1
+
+        form_hist.setdefault(hid, []).append("W" if hg > ag else ("D" if hg == ag else "L"))
+        form_hist.setdefault(aid, []).append("W" if ag > hg else ("D" if hg == ag else "L"))
+
+        raw_h_gf.setdefault(hid, []).append(hg)
+        raw_h_ga.setdefault(hid, []).append(ag)
+        raw_a_gf.setdefault(aid, []).append(ag)
+        raw_a_ga.setdefault(aid, []).append(hg)
+
+    # Shrunk team offensive/defensive ratios for opponent-strength adjustment in Pass 2
+    opp_prior = 4.0
+    h_att_ratio = {
+        tid: (sum(vals) + opp_prior * league_home_mean) / ((len(vals) + opp_prior) * league_home_mean)
+        for tid, vals in raw_h_gf.items()
+    }
+    h_def_ratio = {
+        tid: (sum(vals) + opp_prior * league_away_mean) / ((len(vals) + opp_prior) * league_away_mean)
+        for tid, vals in raw_h_ga.items()
+    }
+    a_att_ratio = {
+        tid: (sum(vals) + opp_prior * league_away_mean) / ((len(vals) + opp_prior) * league_away_mean)
+        for tid, vals in raw_a_gf.items()
+    }
+    a_def_ratio = {
+        tid: (sum(vals) + opp_prior * league_home_mean) / ((len(vals) + opp_prior) * league_home_mean)
+        for tid, vals in raw_a_ga.items()
+    }
+
+    # Pass 2: Exponentially time-decayed, opponent-adjusted venue-split rates
+    decay_rate = math.log(2.0) / TIME_DECAY_HALF_LIFE_DAYS
+    w_hgf: dict[str, float] = {}
+    w_hga: dict[str, float] = {}
+    w_h_sum: dict[str, float] = {}
+    w_agf: dict[str, float] = {}
+    w_aga: dict[str, float] = {}
+    w_a_sum: dict[str, float] = {}
+
+    for fdt, hid, aid, hg, ag in parsed:
+        days_ago = max(0.0, (now_utc - fdt).total_seconds() / 86400.0)
+        w = math.exp(-decay_rate * days_ago)
+
+        # Damped opponent adjustment (exponent 0.5 prevents over-correcting on small samples)
+        opp_a_def = max(0.60, min(1.65, a_def_ratio.get(aid, 1.0))) ** 0.5
+        opp_a_att = max(0.60, min(1.65, a_att_ratio.get(aid, 1.0))) ** 0.5
+        opp_h_def = max(0.60, min(1.65, h_def_ratio.get(hid, 1.0))) ** 0.5
+        opp_h_att = max(0.60, min(1.65, h_att_ratio.get(hid, 1.0))) ** 0.5
+
+        w_hgf[hid] = w_hgf.get(hid, 0.0) + w * (hg / opp_a_def)
+        w_hga[hid] = w_hga.get(hid, 0.0) + w * (ag / opp_a_att)
+        w_h_sum[hid] = w_h_sum.get(hid, 0.0) + w
+
+        w_agf[aid] = w_agf.get(aid, 0.0) + w * (ag / opp_h_def)
+        w_aga[aid] = w_aga.get(aid, 0.0) + w * (hg / opp_h_att)
+        w_a_sum[aid] = w_a_sum.get(aid, 0.0) + w
+
+    venue_prior = 2.5
+    for tid, elo_val in seq_elo.items():
+        team = teams_by_id.get(tid)
+        if not team:
+            continue
+        g = games_cnt.get(tid, 0)
+        # Blend sequential Elo with standings PPG Elo early in season
+        seq_weight = min(0.85, g / 10.0)
+        blended_elo = seq_weight * elo_val + (1.0 - seq_weight) * float(team["eloRating"])
+        team["eloRating"] = round(max(1420.0, min(2040.0, blended_elo)), 1)
+
+        wh = w_h_sum.get(tid, 0.0)
+        if wh > 0.5:
+            team["homeGf"] = round(
+                max(0.35, min(3.60, (w_hgf[tid] + venue_prior * league_home_mean) / (wh + venue_prior))),
+                2,
+            )
+            team["homeGa"] = round(
+                max(0.30, min(3.40, (w_hga[tid] + venue_prior * league_away_mean) / (wh + venue_prior))),
+                2,
+            )
+        wa = w_a_sum.get(tid, 0.0)
+        if wa > 0.5:
+            team["awayGf"] = round(
+                max(0.30, min(3.40, (w_agf[tid] + venue_prior * league_away_mean) / (wa + venue_prior))),
+                2,
+            )
+            team["awayGa"] = round(
+                max(0.35, min(3.60, (w_aga[tid] + venue_prior * league_home_mean) / (wa + venue_prior))),
+                2,
+            )
+        if tid in form_hist and form_hist[tid]:
+            team["formLast5"] = "".join(form_hist[tid][-5:])
+        team["tacticalStyle"] = infer_tactical_style(
+            team["homeGf"], team["homeGa"], team["awayGf"], team["awayGa"], team["eloRating"], base_elo
+        )
+
+
+def weighted_harmonic_odds(weighted_prices: list[tuple[float, float]]) -> float:
+    """Aggregates decimal odds via weighted mean of implied probabilities (avoids Jensen upward bias)."""
+    total_w = sum(w for _, w in weighted_prices)
+    if total_w <= 0.0:
+        return 2.0
+    avg_implied = sum((1.0 / price) * w for price, w in weighted_prices) / total_w
+    return round(1.0 / max(1e-4, avg_implied), 2)
+
+
 def default_team_profile(team_id: str, name: str, league_id: str) -> dict:
     base_elo, hgf, hga, agf, aga = LEAGUE_BASELINE_DEFAULTS.get(
         league_id, (1650.0, 1.52, 1.05, 1.08, 1.32)
@@ -338,6 +539,7 @@ def default_team_profile(team_id: str, name: str, league_id: str) -> dict:
         "awayGf": agf,
         "awayGa": aga,
         "matchesPlayed": 12,
+        "tacticalStyle": infer_tactical_style(hgf, hga, agf, aga, base_elo, base_elo),
         "formLast5": "WDWLD",
     }
 
@@ -465,17 +667,22 @@ def fetch_apif_standings_batch(
                 est_elo = round(max(1420.0, min(2020.0, (base_elo - 160.0) + ppg * 155.0)), 1)
                 form = (row.get("form") or "WDLWD").replace(",", "")[-5:] or "WDLWD"
                 name = t.get("name", f"Team {rid}")
+                r_hgf = round(max(0.3, min(3.8, hgf)), 2)
+                r_hga = round(max(0.3, min(3.5, hga)), 2)
+                r_agf = round(max(0.3, min(3.5, agf)), 2)
+                r_aga = round(max(0.3, min(3.8, aga)), 2)
                 teams_by_id[tid] = {
                     "id": tid,
                     "name": name,
                     "shortName": "".join(c for c in name if c.isalpha())[:3].upper() or "CLB",
                     "leagueId": league_id,
                     "eloRating": est_elo,
-                    "homeGf": round(max(0.3, min(3.8, hgf)), 2),
-                    "homeGa": round(max(0.3, min(3.5, hga)), 2),
-                    "awayGf": round(max(0.3, min(3.5, agf)), 2),
-                    "awayGa": round(max(0.3, min(3.8, aga)), 2),
+                    "homeGf": r_hgf,
+                    "homeGa": r_hga,
+                    "awayGf": r_agf,
+                    "awayGa": r_aga,
                     "matchesPlayed": played,
+                    "tacticalStyle": infer_tactical_style(r_hgf, r_hga, r_agf, r_aga, est_elo, base_elo),
                     "formLast5": form,
                 }
             time.sleep(APIF_CALL_SLEEP_SECONDS)
@@ -575,17 +782,24 @@ def main():
                     agf, aga = away_map.get(rid, (tot_gf * 0.88, tot_ga * 1.10))
                     tid = f"{league_id}_fd_{rid}"
                     pos_by_team[tid] = row.get("position", 10)
+                    base_elo = LEAGUE_BASELINE_DEFAULTS.get(league_id, (1700.0, 1.5, 1.0, 1.1, 1.3))[0]
+                    est_elo = round(max(1450.0, min(2020.0, (base_elo - 160.0) + ppg * 155.0)), 1)
+                    r_hgf = round(max(0.3, min(3.8, hgf)), 2)
+                    r_hga = round(max(0.3, min(3.5, hga)), 2)
+                    r_agf = round(max(0.3, min(3.5, agf)), 2)
+                    r_aga = round(max(0.3, min(3.8, aga)), 2)
                     teams_by_id[tid] = {
                         "id": tid,
                         "name": t.get("name", f"Team {rid}"),
                         "shortName": (t.get("tla") or t.get("name", "CLB")[:3]).upper(),
                         "leagueId": league_id,
-                        "eloRating": round(max(1450.0, min(2020.0, 1580.0 + ppg * 165.0)), 1),
-                        "homeGf": round(max(0.3, min(3.8, hgf)), 2),
-                        "homeGa": round(max(0.3, min(3.5, hga)), 2),
-                        "awayGf": round(max(0.3, min(3.5, agf)), 2),
-                        "awayGa": round(max(0.3, min(3.8, aga)), 2),
+                        "eloRating": est_elo,
+                        "homeGf": r_hgf,
+                        "homeGa": r_hga,
+                        "awayGf": r_agf,
+                        "awayGa": r_aga,
                         "matchesPlayed": played,
+                        "tacticalStyle": infer_tactical_style(r_hgf, r_hga, r_agf, r_aga, est_elo, base_elo),
                         "formLast5": (row.get("form") or "WDLWD").replace(",", "")[-5:],
                     }
 
@@ -594,7 +808,14 @@ def main():
                     headers,
                 )
                 fd_calls += 1
-                for fm in finished.get("matches", [])[-30:]:
+                all_finished_matches = finished.get("matches", [])
+                enrich_league_teams_from_finished_matches(
+                    league_id=league_id,
+                    finished_matches=all_finished_matches,
+                    teams_by_id=teams_by_id,
+                    now_utc=now_utc,
+                )
+                for fm in all_finished_matches[-30:]:
                     fdt = parse_iso_utc(fm.get("utcDate", ""))
                     if fdt:
                         for side in ("homeTeam", "awayTeam"):
@@ -996,8 +1217,12 @@ def main():
                     a_norm = normalize_name(ev.get("away_team", ""))
                     if not h_norm or not a_norm:
                         continue
-                    h_prices, d_prices, a_prices = [], [], []
+                    h_prices: list[tuple[float, float]] = []
+                    d_prices: list[tuple[float, float]] = []
+                    a_prices: list[tuple[float, float]] = []
                     for bm in ev.get("bookmakers", []):
+                        bm_key = (bm.get("key") or "").lower()
+                        bm_weight = SHARP_BOOKMAKER_WEIGHTS.get(bm_key, 1.0)
                         for mk in bm.get("markets", []):
                             if mk.get("key") != "h2h":
                                 continue
@@ -1007,16 +1232,16 @@ def main():
                                 if price <= 1.01:
                                     continue
                                 if on == h_norm:
-                                    h_prices.append(price)
+                                    h_prices.append((float(price), bm_weight))
                                 elif on == a_norm:
-                                    a_prices.append(price)
+                                    a_prices.append((float(price), bm_weight))
                                 elif on == "draw":
-                                    d_prices.append(price)
+                                    d_prices.append((float(price), bm_weight))
                     if not (h_prices and d_prices and a_prices):
                         continue
-                    avg_h = round(sum(h_prices) / len(h_prices), 2)
-                    avg_d = round(sum(d_prices) / len(d_prices), 2)
-                    avg_a = round(sum(a_prices) / len(a_prices), 2)
+                    avg_h = weighted_harmonic_odds(h_prices)
+                    avg_d = weighted_harmonic_odds(d_prices)
+                    avg_a = weighted_harmonic_odds(a_prices)
                     for fx in fixtures_by_id.values():
                         if fx["leagueId"] != league_id:
                             continue
@@ -1038,10 +1263,20 @@ def main():
         for fx in fixtures_by_id.values()
         for tid in (fx["homeTeamId"], fx["awayTeamId"])
     }
-    output_teams = [
-        t for tid, t in teams_by_id.items()
-        if tid in active_team_ids or "_fd_" in tid or tid in pos_by_team
-    ]
+    output_teams = []
+    for tid, t in teams_by_id.items():
+        if tid in active_team_ids or "_fd_" in tid or tid in pos_by_team:
+            if not t.get("tacticalStyle"):
+                base_elo = LEAGUE_BASELINE_DEFAULTS.get(t.get("leagueId", ""), (1650.0, 1.5, 1.0, 1.0, 1.3))[0]
+                t["tacticalStyle"] = infer_tactical_style(
+                    float(t.get("homeGf", 1.5)),
+                    float(t.get("homeGa", 1.0)),
+                    float(t.get("awayGf", 1.05)),
+                    float(t.get("awayGa", 1.3)),
+                    float(t.get("eloRating", base_elo)),
+                    base_elo,
+                )
+            output_teams.append(t)
 
     OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
     payload = {

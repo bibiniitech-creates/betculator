@@ -195,6 +195,7 @@ data class ModelAccuracyConfig(
   val enableDixonColesCorrection: Boolean = true,
   val enableSmallSampleShrinkage: Boolean = true,
   val strictValueThresholdPct: Double = 3.0,
+  val calibrationTemperature: Double = 1.0,
 )
 
 data class HtFtOutcome(

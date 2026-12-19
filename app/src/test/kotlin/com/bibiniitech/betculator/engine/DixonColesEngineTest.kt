@@ -190,4 +190,79 @@ class DixonColesEngineTest {
     val homeEvalStrict = blended.marketEvaluations.first { it.selection.contains("(1)") }
     assertTrue("With 10% strict edge threshold, moderate edge should not trigger value flag", !homeEvalStrict.isValueEdge)
   }
+
+  @Test
+  fun equalLeagueAverageTeamsDoNotTripleCountHomeAdvantage() {
+    val avgHome = TeamProfile(
+      id = "avg_h",
+      name = "Average Home",
+      shortName = "AVH",
+      leagueId = "epl",
+      eloRating = 1750.0,
+      homeGoalsScoredPerGame = epl.avgHomeGoals,
+      homeGoalsConcededPerGame = epl.avgAwayGoals,
+      awayGoalsScoredPerGame = epl.avgAwayGoals,
+      awayGoalsConcededPerGame = epl.avgHomeGoals,
+      matchesPlayed = 24,
+      tacticalStyle = TacticalStyle.POSSESSION,
+      formLast5 = "WDLWD",
+    )
+    val avgAway = avgHome.copy(id = "avg_a", name = "Average Away", shortName = "AVA")
+    val fc = DixonColesEngine.forecastMatch(avgHome, avgAway, epl)
+
+    assertEquals("Home lambda should stay anchored near league avgHomeGoals", epl.avgHomeGoals, fc.baseLambdaHome, 0.05)
+    assertEquals("Away lambda should stay anchored near league avgAwayGoals", epl.avgAwayGoals, fc.baseLambdaAway, 0.05)
+  }
+
+  @Test
+  fun powerDeviggingAdjustsLongshotsMoreThanProportionalDevigging() {
+    val (_, fair) = DixonColesEngine.devigThreeWay(1.40, 4.80, 9.00)
+    assertNotNull(fair)
+    val sum = (1.0 / 1.40) + (1.0 / 4.80) + (1.0 / 9.00)
+    val proportionalFav = (1.0 / 1.40) / sum
+    val proportionalDog = (1.0 / 9.00) / sum
+
+    assertTrue("Power devigging should keep strong favorite slightly above proportional", fair!!.first > proportionalFav)
+    assertTrue("Power devigging should trim longshot probability more than proportional", fair.third < proportionalDog)
+    assertEquals(1.0, fair.first + fair.second + fair.third, 1e-6)
+  }
+
+  @Test
+  fun temperatureScalingSoftensOrSharpensProbabilitiesAndKeepsSumOne() {
+    val base = DixonColesEngine.forecastMatch(strongHome, midAway, epl, config = ModelAccuracyConfig(calibrationTemperature = 1.0))
+    val soft = DixonColesEngine.forecastMatch(strongHome, midAway, epl, config = ModelAccuracyConfig(calibrationTemperature = 0.80))
+    val sharp = DixonColesEngine.forecastMatch(strongHome, midAway, epl, config = ModelAccuracyConfig(calibrationTemperature = 1.20))
+
+    assertTrue("Temperature < 1.0 should soften favorite probability", soft.probHomeWin < base.probHomeWin)
+    assertTrue("Temperature > 1.0 should sharpen favorite probability", sharp.probHomeWin > base.probHomeWin)
+    assertEquals(1.0, soft.probHomeWin + soft.probDraw + soft.probAwayWin, 1e-6)
+    assertEquals(1.0, sharp.probHomeWin + sharp.probDraw + sharp.probAwayWin, 1e-6)
+  }
+
+  @Test
+  fun formMomentumBoostsHotStreakAndTempersColdSpell() {
+    val neutral = strongHome.copy(formLast5 = "WDLWD")
+    val hot = strongHome.copy(formLast5 = "WWWWW")
+    val cold = midAway.copy(formLast5 = "LLLLL")
+    val neutralAway = midAway.copy(formLast5 = "WDLWD")
+
+    val baseFc = DixonColesEngine.forecastMatch(neutral, neutralAway, epl)
+    val streakFc = DixonColesEngine.forecastMatch(hot, cold, epl)
+
+    assertTrue("Hot home vs cold away should lift home lambda", streakFc.lambdaHome > baseFc.lambdaHome)
+    assertTrue("Hot home vs cold away should reduce away lambda", streakFc.lambdaAway < baseFc.lambdaAway)
+    assertTrue(streakFc.explanationFactors.any { it.title.contains("Recent Form") })
+  }
+
+  @Test
+  fun coinFlipMatchSelectsHighConvictionSafetyHighlight() {
+    val evenA = TeamProfile("ea", "Even A", "EVA", "epl", 1720.0, 1.35, 1.15, 1.10, 1.35, matchesPlayed = 20, formLast5 = "WDLWD")
+    val evenB = TeamProfile("eb", "Even B", "EVB", "epl", 1740.0, 1.38, 1.12, 1.18, 1.30, matchesPlayed = 20, formLast5 = "WDLWD")
+    val fc = DixonColesEngine.forecastMatch(evenA, evenB, epl)
+
+    assertTrue(
+      "Tight coin-flip matchup should elevate to a calibrated high-probability highlight (>= 64%), got ${fc.topRecommendation.selection} (${fc.topRecommendation.modelProbability})",
+      fc.topRecommendation.modelProbability >= 0.64,
+    )
+  }
 }

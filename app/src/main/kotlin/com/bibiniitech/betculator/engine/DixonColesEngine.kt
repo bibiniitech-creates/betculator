@@ -6,6 +6,7 @@ import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.sqrt
 
 /**
  * Core football probabilistic forecasting engine combining:
@@ -141,14 +142,18 @@ object DixonColesEngine {
     val awayScored = blendMetric(awayTeam.awayGoalsScoredPerGame, awayTeam.awayXgFor, clampedXgWeight)
     val awayConceded = blendMetric(awayTeam.awayGoalsConcededPerGame, awayTeam.awayXgAgainst, clampedXgWeight)
 
-    // Optional shrinkage toward league mean when sample size is small (< 12 matches)
+    // Optional empirical-Bayes venue-split shrinkage toward league mean:
+    // Each side only plays ~matchesPlayed/2 games at home or away, so venue averages
+    // carry higher Poisson variance than total averages and benefit from a 7-venue-game prior.
+    val homeVenueGames = max(1.0, homeTeam.matchesPlayed / 2.0)
+    val awayVenueGames = max(1.0, awayTeam.matchesPlayed / 2.0)
     val homeTrust = if (activeConfig.enableSmallSampleShrinkage) {
-      (homeTeam.matchesPlayed.toDouble() / (homeTeam.matchesPlayed + 4.0)).coerceIn(0.35, 0.95)
+      (homeVenueGames / (homeVenueGames + 7.0)).coerceIn(0.25, 0.85)
     } else {
       1.0
     }
     val awayTrust = if (activeConfig.enableSmallSampleShrinkage) {
-      (awayTeam.matchesPlayed.toDouble() / (awayTeam.matchesPlayed + 4.0)).coerceIn(0.35, 0.95)
+      (awayVenueGames / (awayVenueGames + 7.0)).coerceIn(0.25, 0.85)
     } else {
       1.0
     }
@@ -158,29 +163,42 @@ object DixonColesEngine {
     val awayAttackStrength = shrinkToOne(awayScored / leagueAvgAway, awayTrust)
     val awayDefenseWeakness = shrinkToOne(awayConceded / leagueAvgHome, awayTrust)
 
-    // 2. Neutral venue removes venue asymmetry
-    val venueHomeFactor = if (context.isNeutralVenue) 1.0 else league.homeAdvantageFactor
+    // 2. Neutral venue removes venue asymmetry.
+    // Note: effectiveLeagueHome vs effectiveLeagueAway AND venue-split team rates ALREADY encode
+    // normal home advantage — do NOT multiply again by full league.homeAdvantageFactor (which
+    // double-counts home advantage and inflates total goals). Only apply a mild, symmetric tilt
+    // for extreme high-home-advantage leagues (homeAdvantageFactor > 1.08, e.g., GPL/NPFL/CAF).
     val effectiveLeagueHome = if (context.isNeutralVenue) (leagueAvgHome + leagueAvgAway) / 2.0 else leagueAvgHome
     val effectiveLeagueAway = if (context.isNeutralVenue) (leagueAvgHome + leagueAvgAway) / 2.0 else leagueAvgAway
+    val extraFortressTilt = if (context.isNeutralVenue) {
+      1.0
+    } else {
+      sqrt(1.0 + max(0.0, league.homeAdvantageFactor - 1.08) * 0.60)
+    }
 
     // 3. Dynamic Elo anchor adjustment
+    // Standalone Elo 1X2 display keeps league.eloHomeAdvantage, while the Poisson lambda scale uses
+    // the PURE rating difference (homeElo - awayElo) so home advantage is never triple-counted.
     val effectiveEloHomeAdv = if (context.isNeutralVenue) 0.0 else league.eloHomeAdvantage
     val (eloHomeProb, eloDrawProb, eloAwayProb) = eloThreeWayProbabilities(
       homeTeam.eloRating,
       awayTeam.eloRating,
       effectiveEloHomeAdv,
     )
-    val eloGap = (homeTeam.eloRating + effectiveEloHomeAdv) - awayTeam.eloRating
+    val pureEloGap = homeTeam.eloRating - awayTeam.eloRating
     val eloStrength = activeConfig.eloAnchorStrength.coerceIn(0.0, 0.45)
-    val eloHomeScale = exp((eloGap / 400.0) * eloStrength).coerceIn(0.75, 1.32)
-    val eloAwayScale = exp((-eloGap / 400.0) * eloStrength).coerceIn(0.75, 1.32)
+    val eloHomeScale = exp((pureEloGap / 400.0) * eloStrength).coerceIn(0.78, 1.28)
+    val eloAwayScale = exp((-pureEloGap / 400.0) * eloStrength).coerceIn(0.78, 1.28)
 
-    val baseLambdaHome = (homeAttackStrength * awayDefenseWeakness * effectiveLeagueHome * venueHomeFactor * eloHomeScale)
+    // Dampened multiplicative attack x defense (exponent 0.84) curbs quadratic variance blow-up
+    // and prevents seasonal scoring drift vs static league priors from inflating total expected goals.
+    val interactionExp = 0.84
+    val baseLambdaHome = ((homeAttackStrength * awayDefenseWeakness).pow(interactionExp) * effectiveLeagueHome * extraFortressTilt * eloHomeScale)
       .coerceIn(MIN_LAMBDA, MAX_LAMBDA)
-    val baseLambdaAway = (awayAttackStrength * homeDefenseWeakness * effectiveLeagueAway * eloAwayScale)
+    val baseLambdaAway = ((awayAttackStrength * homeDefenseWeakness).pow(interactionExp) * effectiveLeagueAway / extraFortressTilt * eloAwayScale)
       .coerceIn(MIN_LAMBDA, MAX_LAMBDA)
 
-    // 4. Modular contextual & tactical multipliers
+    // 4. Modular contextual, form momentum & tactical multipliers
     val factors = mutableListOf<ExplanationFactor>()
     var homeAttackMult = 1.0
     var homeDefenseConcedeMult = 1.0
@@ -206,6 +224,17 @@ object DixonColesEngine {
       onDefenseDelta = { awayDefenseConcedeMult *= (1.0 + it) },
     )
 
+    // Recent last-5 form momentum (gentle bounded signal)
+    applyFormMomentum(
+      home = homeTeam,
+      away = awayTeam,
+      factors = factors,
+      onHomeAttackDelta = { homeAttackMult *= (1.0 + it) },
+      onHomeDefenseDelta = { homeDefenseConcedeMult *= (1.0 + it) },
+      onAwayAttackDelta = { awayAttackMult *= (1.0 + it) },
+      onAwayDefenseDelta = { awayDefenseConcedeMult *= (1.0 + it) },
+    )
+
     // Tactical matchup interaction
     applyTacticalMatchup(
       home = homeTeam,
@@ -228,9 +257,33 @@ object DixonColesEngine {
     val finalLambdaAway = (baseLambdaAway * awayAttackMult * homeDefenseConcedeMult)
       .coerceIn(MIN_LAMBDA, MAX_LAMBDA)
 
-    // 5. Build Dixon-Coles adjusted Scoreline Probability Matrix (0..7 x 0..7)
-    val effectiveRho = if (activeConfig.enableDixonColesCorrection) league.dixonColesRho else 0.0
-    val matrix = buildDixonColesMatrix(finalLambdaHome, finalLambdaAway, effectiveRho)
+    // 5. Build dynamic Dixon-Coles & diagonal-calibrated Scoreline Probability Matrix (0..7 x 0..7)
+    val totalExpectedGoals = finalLambdaHome + finalLambdaAway
+    val lambdaGap = abs(finalLambdaHome - finalLambdaAway)
+    val dynamicRhoBoost = when {
+      !activeConfig.enableDixonColesCorrection -> 0.0
+      else -> {
+        var extra = 0.0
+        if (totalExpectedGoals < 2.45) extra -= 0.025
+        if (lambdaGap < 0.35) extra -= 0.020
+        if (context.stakes == MatchStakes.DERBY_RIVALRY || context.stakes == MatchStakes.RELEGATION_FIGHT) {
+          extra -= 0.020
+        }
+        extra
+      }
+    }
+    val effectiveRho = if (activeConfig.enableDixonColesCorrection) {
+      (league.dixonColesRho + dynamicRhoBoost).coerceIn(-0.18, 0.0)
+    } else {
+      0.0
+    }
+    // Karlis-Ntzoufras mild diagonal draw calibration for 0-0 / 1-1 / 2-2 cells
+    val drawInflation = if (activeConfig.enableDixonColesCorrection) {
+      (0.065 + if (lambdaGap < 0.35) 0.030 else 0.0).coerceIn(0.0, 0.11)
+    } else {
+      0.0
+    }
+    val matrix = buildDixonColesMatrix(finalLambdaHome, finalLambdaAway, effectiveRho, drawInflation)
 
     var pHome = 0.0
     var pDraw = 0.0
@@ -258,11 +311,7 @@ object DixonColesEngine {
       }
     }
 
-    val nonDrawTotal = max(1e-6, pHome + pAway)
-    val probHomeDnb = pHome / nonDrawTotal
-    val probAwayDnb = pAway / nonDrawTotal
-
-    // 6. Market Odds Devigging, Optional Market Calibration Blend, Edge % & CLV Line Movement
+    // 6. Power-Method Market Odds Devigging, Log-Linear Market Pooling & Temperature Scaling
     val (margin1X2, devig1X2) = devigThreeWay(odds.homeOdds, odds.drawOdds, odds.awayOdds)
     val (_, devigOU25) = devigTwoWay(odds.over25Odds, odds.under25Odds)
     val (_, devigBtts) = devigTwoWay(odds.bttsYesOdds, odds.bttsNoOdds)
@@ -272,9 +321,11 @@ object DixonColesEngine {
     val rawPDraw = pDraw
     val rawPAway = pAway
     if (devig1X2 != null && marketBlend > 0.0) {
-      val bH = (1.0 - marketBlend) * pHome + marketBlend * devig1X2.first
-      val bD = (1.0 - marketBlend) * pDraw + marketBlend * devig1X2.second
-      val bA = (1.0 - marketBlend) * pAway + marketBlend * devig1X2.third
+      // Log-Linear (Geometric) Opinion Pooling: p_i ∝ p_model_i^(1-w) * p_market_i^w
+      val w = marketBlend
+      val bH = pHome.coerceAtLeast(1e-5).pow(1.0 - w) * devig1X2.first.coerceAtLeast(1e-5).pow(w)
+      val bD = pDraw.coerceAtLeast(1e-5).pow(1.0 - w) * devig1X2.second.coerceAtLeast(1e-5).pow(w)
+      val bA = pAway.coerceAtLeast(1e-5).pow(1.0 - w) * devig1X2.third.coerceAtLeast(1e-5).pow(w)
       val norm = max(1e-6, bH + bD + bA)
       pHome = bH / norm
       pDraw = bD / norm
@@ -285,10 +336,26 @@ object DixonColesEngine {
           side = FactorSide.BOTH,
           attackDeltaPct = 0.0,
           defenseDeltaPct = 0.0,
-          rationale = "Blends statistical 1X2 (${(rawPHome * 100).toInt()}/${(rawPDraw * 100).toInt()}/${(rawPAway * 100).toInt()}%) with devigged market prices to guard against unmodeled team news.",
+          rationale = "Log-linearly pools statistical 1X2 (${(rawPHome * 100).toInt()}/${(rawPDraw * 100).toInt()}/${(rawPAway * 100).toInt()}%) with power-devigged market consensus to guard against unmodeled team news.",
         ),
       )
     }
+
+    // Persisted Auto-Tune probability temperature calibration (p_i ∝ p_i^tau)
+    val tau = activeConfig.calibrationTemperature.coerceIn(0.60, 1.30)
+    if (abs(tau - 1.0) > 1e-3) {
+      val tH = pHome.coerceAtLeast(1e-5).pow(tau)
+      val tD = pDraw.coerceAtLeast(1e-5).pow(tau)
+      val tA = pAway.coerceAtLeast(1e-5).pow(tau)
+      val tNorm = max(1e-6, tH + tD + tA)
+      pHome = tH / tNorm
+      pDraw = tD / tNorm
+      pAway = tA / tNorm
+    }
+
+    val nonDrawTotal = max(1e-6, pHome + pAway)
+    val probHomeDnb = pHome / nonDrawTotal
+    val probAwayDnb = pAway / nonDrawTotal
 
     val edgeThreshold = activeConfig.strictValueThresholdPct.coerceIn(1.0, 12.0)
 
@@ -302,6 +369,8 @@ object DixonColesEngine {
       evaluatePick("BTTS", "BTTS — No", 1.0 - pBttsYes, odds.bttsNoOdds, devigBtts?.second, edgeThreshold),
       evaluatePick("Double Chance", "1X (${homeTeam.shortName} or Draw)", pHome + pDraw, null, null, edgeThreshold),
       evaluatePick("Double Chance", "X2 (Draw or ${awayTeam.shortName})", pAway + pDraw, null, null, edgeThreshold),
+      evaluatePick("Goals", "Over 1.5 Goals", pOver15, null, null, edgeThreshold),
+      evaluatePick("Goals", "Under 3.5 Goals", 1.0 - pOver35, null, null, edgeThreshold),
     )
 
     val lineMovements = buildLineMovements(homeTeam.shortName, awayTeam.shortName, odds)
@@ -318,14 +387,39 @@ object DixonColesEngine {
       lineMovements = lineMovements,
     )
 
-    // Choose best highlighted analytical pick: highest positive Edge if odds provided & edge >= 3%, else highest-probability core market
+    // Choose best highlighted analytical pick with quality & volatility gating:
+    // 1) Value pick with solid win probability (>= 50%, or >= 56% in high-volatility matches),
+    //    ranked by probability-weighted edge so risky ~37% longshots don't dilute Highlight Hit Rate.
+    // 2) High-conviction core market (1X2 / O2.5 / U2.5 / BTTS) when model prob >= 58%.
+    // 3) On tight/coin-flip matches, step up to the strongest calibrated safety market (1X / X2 / O1.5 / U3.5).
+    val minValueProb = if (volatility.level == VolatilityLevel.HIGH) 0.56 else 0.50
     val bestValuePick = marketEvaluations
-      .filter { it.isValueEdge && it.modelProbability >= 0.36 }
-      .maxByOrNull { it.edgePct ?: Double.NEGATIVE_INFINITY }
+      .filter { it.isValueEdge && it.modelProbability >= minValueProb }
+      .maxByOrNull { it.modelProbability * (1.0 + (it.edgePct ?: 0.0) / 100.0) }
 
     val highestProbCorePick = marketEvaluations
-      .filter { it.marketGroup == "1X2" || it.marketGroup == "Goals" || it.marketGroup == "BTTS" }
+      .filter {
+        it.marketGroup == "1X2" ||
+          it.marketGroup == "BTTS" ||
+          it.selection == "Over 2.5 Goals" ||
+          it.selection == "Under 2.5 Goals"
+      }
       .maxByOrNull { it.modelProbability }!!
+
+    val highestProbSafetyPick = marketEvaluations
+      .filter {
+        it.marketGroup == "Double Chance" ||
+          it.selection == "Over 1.5 Goals" ||
+          it.selection == "Under 3.5 Goals"
+      }
+      .maxByOrNull { it.modelProbability }
+
+    val topPick = when {
+      bestValuePick != null -> bestValuePick
+      highestProbCorePick.modelProbability >= 0.64 -> highestProbCorePick
+      highestProbSafetyPick != null -> highestProbSafetyPick
+      else -> highestProbCorePick
+    }
 
     val halvesForecast = computeHalvesForecast(
       lambdaHome = finalLambdaHome,
@@ -388,7 +482,7 @@ object DixonColesEngine {
       marketEvaluations = marketEvaluations,
       lineMovements = lineMovements,
       volatility = volatility,
-      topRecommendation = bestValuePick ?: highestProbCorePick,
+      topRecommendation = topPick,
       halves = halvesForecast,
       corners = cornersForecast,
       bookings = bookingsForecast,
@@ -498,6 +592,7 @@ object DixonColesEngine {
     lambdaHome: Double,
     lambdaAway: Double,
     rho: Double,
+    drawInflation: Double = 0.0,
   ): List<List<Double>> {
     val homeP = DoubleArray(MAX_GOALS + 1) { k -> poissonPmf(k, lambdaHome) }
     val awayP = DoubleArray(MAX_GOALS + 1) { k -> poissonPmf(k, lambdaAway) }
@@ -507,6 +602,7 @@ object DixonColesEngine {
       max(-0.25, -1.0 / max(1e-6, lambdaHome * lambdaAway) + 0.01),
       min(0.25, 1.0 / max(1e-6, max(lambdaHome, lambdaAway)) - 0.01),
     )
+    val safeDrawBoost = drawInflation.coerceIn(0.0, 0.15)
 
     val raw = Array(MAX_GOALS + 1) { DoubleArray(MAX_GOALS + 1) }
     var totalSum = 0.0
@@ -514,7 +610,8 @@ object DixonColesEngine {
     for (h in 0..MAX_GOALS) {
       for (a in 0..MAX_GOALS) {
         val tau = dixonColesTau(h, a, lambdaHome, lambdaAway, safeRho)
-        val p = max(0.0, homeP[h] * awayP[a] * tau)
+        val diagMult = if (safeDrawBoost > 0.0 && h == a && h <= 2) (1.0 + safeDrawBoost) else 1.0
+        val p = max(0.0, homeP[h] * awayP[a] * tau * diagMult)
         raw[h][a] = p
         totalSum += p
       }
@@ -880,8 +977,78 @@ object DixonColesEngine {
     }
   }
 
+  private fun applyFormMomentum(
+    home: TeamProfile,
+    away: TeamProfile,
+    factors: MutableList<ExplanationFactor>,
+    onHomeAttackDelta: (Double) -> Unit,
+    onHomeDefenseDelta: (Double) -> Unit,
+    onAwayAttackDelta: (Double) -> Unit,
+    onAwayDefenseDelta: (Double) -> Unit,
+  ) {
+    fun normalizedFormScore(form: String): Double? {
+      val clean = form.uppercase().filter { it == 'W' || it == 'D' || it == 'L' }.takeLast(5)
+      if (clean.length < 4) return null
+      // Recency-weighted points: newest match carries highest weight
+      var weightedPts = 0.0
+      var weightSum = 0.0
+      clean.forEachIndexed { idx, ch ->
+        val w = 0.75 + 0.125 * idx
+        val pts = when (ch) {
+          'W' -> 3.0
+          'D' -> 1.0
+          else -> 0.0
+        }
+        weightedPts += pts * w
+        weightSum += w
+      }
+      val avgPts = weightedPts / max(1e-6, weightSum)
+      // Center around neutral 1.40 pts/game -> normalized score in [-1.0, +1.0]
+      return ((avgPts - 1.40) / 1.50).coerceIn(-1.0, 1.0)
+    }
+
+    normalizedFormScore(home.formLast5)?.let { score ->
+      val attDelta = (score * 0.035).coerceIn(-0.035, 0.035)
+      val defDelta = (-score * 0.020).coerceIn(-0.020, 0.020)
+      onHomeAttackDelta(attDelta)
+      onHomeDefenseDelta(defDelta)
+      if (abs(score) >= 0.45) {
+        val label = if (score > 0) "Hot Streak" else "Cold Spell"
+        factors.add(
+          ExplanationFactor(
+            title = "${home.shortName}: Recent Form ($label)",
+            side = FactorSide.HOME,
+            attackDeltaPct = attDelta * 100.0,
+            defenseDeltaPct = defDelta * 100.0,
+            rationale = "Last 5 matches (${home.formLast5.takeLast(5)}) show ${if (score > 0) "strong" else "dipping"} short-term momentum.",
+          ),
+        )
+      }
+    }
+
+    normalizedFormScore(away.formLast5)?.let { score ->
+      val attDelta = (score * 0.035).coerceIn(-0.035, 0.035)
+      val defDelta = (-score * 0.020).coerceIn(-0.020, 0.020)
+      onAwayAttackDelta(attDelta)
+      onAwayDefenseDelta(defDelta)
+      if (abs(score) >= 0.45) {
+        val label = if (score > 0) "Hot Streak" else "Cold Spell"
+        factors.add(
+          ExplanationFactor(
+            title = "${away.shortName}: Recent Form ($label)",
+            side = FactorSide.AWAY,
+            attackDeltaPct = attDelta * 100.0,
+            defenseDeltaPct = defDelta * 100.0,
+            rationale = "Last 5 matches (${away.formLast5.takeLast(5)}) show ${if (score > 0) "strong" else "dipping"} short-term momentum.",
+          ),
+        )
+      }
+    }
+  }
+
   /**
-   * Proportional devigging for 3-way 1X2 market.
+   * Power-Method devigging for 3-way 1X2 market: solves sum((1/O_i)^k) = 1 via bisection.
+   * Accounts for favorite-longshot bias far better than simple proportional scaling.
    * Returns Pair(bookmakerMarginPct, Triple(fairHome, fairDraw, fairAway)).
    */
   fun devigThreeWay(
@@ -891,16 +1058,15 @@ object DixonColesEngine {
   ): Pair<Double?, Triple<Double, Double, Double>?> {
     if (homeOdds == null || drawOdds == null || awayOdds == null) return Pair(null, null)
     if (homeOdds <= 1.01 || drawOdds <= 1.01 || awayOdds <= 1.01) return Pair(null, null)
-    val rawH = 1.0 / homeOdds
-    val rawD = 1.0 / drawOdds
-    val rawA = 1.0 / awayOdds
-    val sum = rawH + rawD + rawA
+    val raw = doubleArrayOf(1.0 / homeOdds, 1.0 / drawOdds, 1.0 / awayOdds)
+    val sum = raw[0] + raw[1] + raw[2]
     val marginPct = (sum - 1.0) * 100.0
-    return Pair(marginPct, Triple(rawH / sum, rawD / sum, rawA / sum))
+    val fair = powerDevig(raw)
+    return Pair(marginPct, Triple(fair[0], fair[1], fair[2]))
   }
 
   /**
-   * Proportional devigging for 2-way markets (Over/Under, BTTS).
+   * Power-Method devigging for 2-way markets (Over/Under, BTTS).
    */
   fun devigTwoWay(
     oddsA: Double?,
@@ -908,11 +1074,31 @@ object DixonColesEngine {
   ): Pair<Double?, Pair<Double, Double>?> {
     if (oddsA == null || oddsB == null) return Pair(null, null)
     if (oddsA <= 1.01 || oddsB <= 1.01) return Pair(null, null)
-    val rawA = 1.0 / oddsA
-    val rawB = 1.0 / oddsB
-    val sum = rawA + rawB
+    val raw = doubleArrayOf(1.0 / oddsA, 1.0 / oddsB)
+    val sum = raw[0] + raw[1]
     val marginPct = (sum - 1.0) * 100.0
-    return Pair(marginPct, Pair(rawA / sum, rawB / sum))
+    val fair = powerDevig(raw)
+    return Pair(marginPct, Pair(fair[0], fair[1]))
+  }
+
+  private fun powerDevig(rawProbs: DoubleArray): DoubleArray {
+    val rawSum = rawProbs.sum()
+    if (rawSum <= 1.0001) {
+      val norm = max(1e-6, rawSum)
+      return DoubleArray(rawProbs.size) { rawProbs[it] / norm }
+    }
+    var low = 1.0
+    var high = 4.0
+    repeat(36) {
+      val mid = 0.5 * (low + high)
+      var s = 0.0
+      for (p in rawProbs) s += p.pow(mid)
+      if (s > 1.0) low = mid else high = mid
+    }
+    val k = 0.5 * (low + high)
+    val powered = DoubleArray(rawProbs.size) { rawProbs[it].pow(k) }
+    val pSum = max(1e-6, powered.sum())
+    return DoubleArray(rawProbs.size) { powered[it] / pSum }
   }
 
   private fun evaluatePick(

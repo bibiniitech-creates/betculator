@@ -17,6 +17,8 @@ import com.bibiniitech.betculator.data.BetculatorRepository
 import com.bibiniitech.betculator.engine.DixonColesEngine
 import com.bibiniitech.betculator.engine.VolatilityLevel
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 object BetculatorNotificationHelper {
 
@@ -44,15 +46,15 @@ object BetculatorNotificationHelper {
     }
   }
 
-  suspend fun evaluateAndNotify(context: Context, repository: BetculatorRepository) {
+  suspend fun evaluateAndNotify(context: Context, repository: BetculatorRepository) = withContext(Dispatchers.Default) {
     val prefs = repository.preferencesStore.state.value
-    if (!prefs.notificationsEnabled || !hasNotificationPermission(context)) return
+    if (!prefs.notificationsEnabled || !hasNotificationPermission(context)) return@withContext
 
     ensureChannel(context)
     val leagues = repository.getLeaguesSnapshot().associateBy { it.id }
     val teams = repository.getTeamsSnapshot().associateBy { it.id }
     val fixtures = repository.getFixturesSnapshot()
-    if (fixtures.isEmpty()) return
+    if (fixtures.isEmpty()) return@withContext
 
     val accuracyConfig = prefs.toAccuracyConfig()
     val nowMs = System.currentTimeMillis()

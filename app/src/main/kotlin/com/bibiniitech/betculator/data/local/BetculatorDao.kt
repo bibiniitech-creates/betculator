@@ -130,6 +130,9 @@ interface BetculatorDao {
   @Query("SELECT DISTINCT fixtureId FROM prediction_logs WHERE fixtureId IS NOT NULL")
   suspend fun getLoggedFixtureIds(): List<String>
 
+  @Query("SELECT COUNT(*) FROM prediction_logs WHERE isSettled = 1 AND isSeeded = 0")
+  suspend fun countRealSettledLogs(): Int
+
   @Query("DELETE FROM prediction_logs WHERE isSeeded = 1")
   suspend fun deleteSeededPredictionLogs()
 

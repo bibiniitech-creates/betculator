@@ -31,8 +31,10 @@
     public <init>(android.app.Application);
 }
 
-# Keep Room Database, DAOs, and Entity fields used by generated Room implementations
--keep class * extends androidx.room.RoomDatabase
+# Keep Room Database implementations (both app & WorkManager WorkDatabase_Impl) and their default constructors
+-keep class * extends androidx.room.RoomDatabase {
+    public <init>();
+}
 -keep @androidx.room.Entity class * { *; }
 -keep @androidx.room.Dao interface * { *; }
 

@@ -56,5 +56,6 @@ class SlipAndAutoTuneTest {
     assertEquals(6, rec.sampleSize)
     assertTrue("Tuned Brier (${rec.tunedBrier}) should improve over current (${rec.currentBrier})", rec.tunedBrier < rec.currentBrier)
     assertTrue("Should suggest higher market blend for overconfident model", rec.recommendedMarketBlend >= 0.20)
+    assertTrue("Should recommend cooling temperature (< 0.92) for overconfident history", rec.recommendedTemperature < 0.92)
   }
 }

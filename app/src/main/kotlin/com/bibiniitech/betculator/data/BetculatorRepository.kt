@@ -18,9 +18,11 @@ import com.bibiniitech.betculator.engine.SlipSummary
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -104,11 +106,17 @@ class BetculatorRepository(context: Context) {
   }
 
   suspend fun logFullSlip(summary: SlipSummary): Long {
-    val title = summary.legs.joinToString(" + ") { it.matchLabel }.take(64)
-    val selection = summary.legs.joinToString(" | ") { "${it.matchLabel}: ${it.selection}" }
+    val distinctLeagues = summary.legs.map { it.leagueName }.distinct()
+    val leagueHeader = if (distinctLeagues.size == 1) {
+      "Slip • ${distinctLeagues.first()}"
+    } else {
+      "Slip (${summary.legs.size} Legs • ${distinctLeagues.take(2).joinToString(", ")}${if (distinctLeagues.size > 2) " +${distinctLeagues.size - 2}" else ""})"
+    }
+    val title = summary.legs.joinToString(" + ") { it.matchLabel }.take(96)
+    val selection = summary.legs.joinToString(" | ") { "[${it.leagueName}] ${it.matchLabel}: ${it.selection}" }
     val entity = PredictionLogEntity(
       fixtureId = null,
-      leagueName = "Multi-Leg Slip (${summary.legs.size} Legs)",
+      leagueName = leagueHeader,
       homeTeamId = "slip_home",
       awayTeamId = "slip_away",
       homeTeamName = title,
@@ -222,42 +230,47 @@ class BetculatorRepository(context: Context) {
   suspend fun getLeaguesSnapshot(): List<LeagueEntity> = dao.getLeaguesSnapshot()
   suspend fun getTeamsSnapshot(): List<TeamEntity> = dao.getTeamsSnapshot()
   suspend fun getFixturesSnapshot(): List<FixtureEntity> = dao.getFixturesSnapshot()
+  suspend fun countRealSettledLogs(): Int = dao.countRealSettledLogs()
 
-  suspend fun syncSharedCacheFeed(feedUrl: String): ApiSyncResult {
+  suspend fun syncSharedCacheFeed(feedUrl: String): ApiSyncResult = withContext(Dispatchers.IO) {
     val cleanUrl = feedUrl.trim()
     if (!cleanUrl.startsWith("https://")) {
-      return ApiSyncResult(false, "Shared Cache Feed", message = "Enter a valid HTTPS URL (https://...) to your betculator_feed.json.")
+      return@withContext ApiSyncResult(false, "Shared Cache Feed", message = "Enter a valid HTTPS URL (https://...) to your betculator_feed.json.")
     }
     val res = SportsApiSyncService.fetchSharedCacheFeed(cleanUrl)
-    return res.fold(
+    res.fold(
       onSuccess = { payload ->
-        if (payload.teams.isNotEmpty()) dao.upsertTeams(payload.teams)
-        if (payload.fixtures.isNotEmpty()) {
-          upsertFixturesPreservingWatchlist(payload.fixtures)
-          updatePendingLogClosingOdds(payload.fixtures)
+        runCatching {
+          if (payload.teams.isNotEmpty()) dao.upsertTeams(payload.teams)
+          if (payload.fixtures.isNotEmpty()) {
+            upsertFixturesPreservingWatchlist(payload.fixtures)
+            updatePendingLogClosingOdds(payload.fixtures)
+          }
+          pruneExpiredLiveFixtures()
+          if (payload.generatedAtUtc.isNotBlank()) {
+            preferencesStore.setFeedGeneratedAtUtc(payload.generatedAtUtc)
+          }
+          val autoLoggedCount = autoLogLiveFixtures(payload.fixtures)
+          val settledPendingCount = autoSettlePendingLogs(payload.recentResults)
+          val backfilledResultsCount = autoRecordAndSettleRecentResults(payload.recentResults)
+          val totalSettled = settledPendingCount + backfilledResultsCount
+          if (autoLoggedCount > 0 || totalSettled > 0) {
+            dao.deleteSeededPredictionLogs()
+          }
+          val settledNote = if (totalSettled > 0) " • Settled $totalSettled" else ""
+          val status = "Shared feed synced: ${payload.fixtures.size} matches$settledNote (${nowClock()})"
+          preferencesStore.setLastSyncStatus(status)
+          ApiSyncResult(
+            success = true,
+            provider = "Shared Cache Feed",
+            teamsSynced = payload.teams.size,
+            fixturesSynced = payload.fixtures.size,
+            autoSettledCount = totalSettled,
+            message = "Loaded ${payload.teams.size} teams & ${payload.fixtures.size} matches$settledNote.",
+          )
+        }.getOrElse { err ->
+          ApiSyncResult(false, "Shared Cache Feed", message = "Feed processing failed: ${err.message}")
         }
-        pruneExpiredLiveFixtures()
-        if (payload.generatedAtUtc.isNotBlank()) {
-          preferencesStore.setFeedGeneratedAtUtc(payload.generatedAtUtc)
-        }
-        val autoLoggedCount = autoLogLiveFixtures(payload.fixtures)
-        val settledPendingCount = autoSettlePendingLogs(payload.recentResults)
-        val backfilledResultsCount = autoRecordAndSettleRecentResults(payload.recentResults)
-        val totalSettled = settledPendingCount + backfilledResultsCount
-        if (autoLoggedCount > 0 || totalSettled > 0) {
-          dao.deleteSeededPredictionLogs()
-        }
-        val settledNote = if (totalSettled > 0) " • Settled $totalSettled" else ""
-        val status = "Shared feed synced: ${payload.fixtures.size} matches$settledNote (${nowClock()})"
-        preferencesStore.setLastSyncStatus(status)
-        ApiSyncResult(
-          success = true,
-          provider = "Shared Cache Feed",
-          teamsSynced = payload.teams.size,
-          fixturesSynced = payload.fixtures.size,
-          autoSettledCount = totalSettled,
-          message = "Loaded ${payload.teams.size} teams & ${payload.fixtures.size} matches$settledNote.",
-        )
       },
       onFailure = { err ->
         ApiSyncResult(false, "Shared Cache Feed", message = "Feed sync failed: ${err.message}")
@@ -265,17 +278,31 @@ class BetculatorRepository(context: Context) {
     )
   }
 
-  suspend fun autoSettlePendingLogs(results: List<FinishedMatchResult>): Int {
-    if (results.isEmpty()) return 0
+  suspend fun autoSettlePendingLogs(results: List<FinishedMatchResult>): Int = withContext(Dispatchers.Default) {
+    if (results.isEmpty()) return@withContext 0
     val pendingLogs = dao.getPendingPredictionLogs()
-    if (pendingLogs.isEmpty()) return 0
+    if (pendingLogs.isEmpty()) return@withContext 0
+
+    // Pre-index results by exact fixtureId and normalized names for O(1)/fast lookup
+    val resultsById = results.mapNotNull { r -> r.fixtureId?.let { it to r } }.toMap()
+    val normalizedResults = results.map { r ->
+      Triple(AutoSettleMatcher.normalize(r.homeTeamName), AutoSettleMatcher.normalize(r.awayTeamName), r)
+    }
+
     var settled = 0
     for (log in pendingLogs) {
-      val match = AutoSettleMatcher.findMatch(log, results) ?: continue
+      val exact = log.fixtureId?.let { resultsById[it] }
+      val match = exact ?: run {
+        val lh = AutoSettleMatcher.normalize(log.homeTeamName)
+        val la = AutoSettleMatcher.normalize(log.awayTeamName)
+        normalizedResults.firstOrNull { (rh, ra, _) ->
+          AutoSettleMatcher.normalizedMatch(lh, rh) && AutoSettleMatcher.normalizedMatch(la, ra)
+        }?.third
+      } ?: continue
       settlePrediction(log, match.homeGoals, match.awayGoals)
       settled++
     }
-    return settled
+    settled
   }
 
   /**
@@ -283,8 +310,8 @@ class BetculatorRepository(context: Context) {
    * (deduplicated by fixtureId) so Stats always tracks all predicted matches to date
    * and auto-settles them once full-time results arrive.
    */
-  suspend fun autoLogLiveFixtures(fixtures: List<FixtureEntity>): Int {
-    if (fixtures.isEmpty()) return 0
+  suspend fun autoLogLiveFixtures(fixtures: List<FixtureEntity>): Int = withContext(Dispatchers.Default) {
+    if (fixtures.isEmpty()) return@withContext 0
     val existingFixtureIds = dao.getLoggedFixtureIds().toMutableSet()
     val leagues = dao.getLeaguesSnapshot().associateBy { it.id }
     val teams = dao.getTeamsSnapshot().associateBy { it.id }
@@ -341,7 +368,7 @@ class BetculatorRepository(context: Context) {
       dao.insertPredictionLogs(newLogs)
       dao.deleteSeededPredictionLogs()
     }
-    return newLogs.size
+    newLogs.size
   }
 
   /**
@@ -349,16 +376,44 @@ class BetculatorRepository(context: Context) {
    * that were not yet logged prior to kickoff, ensuring Stats & Hit Rate reflect all
    * recently completed matches across synced leagues.
    */
-  suspend fun autoRecordAndSettleRecentResults(results: List<FinishedMatchResult>): Int {
-    if (results.isEmpty()) return 0
+  suspend fun autoRecordAndSettleRecentResults(results: List<FinishedMatchResult>): Int = withContext(Dispatchers.Default) {
+    if (results.isEmpty()) return@withContext 0
     val nowMs = System.currentTimeMillis()
     val tenDaysAgoMs = nowMs - 10L * 86_400_000L
 
     val existingLogs = dao.getAllPredictionLogsSnapshot()
     val existingFixtureIds = existingLogs.mapNotNull { it.fixtureId }.toMutableSet()
+    val existingNormalizedPairs = existingLogs
+      .filter { !it.isSeeded }
+      .map { log ->
+        Triple(
+          AutoSettleMatcher.normalize(log.homeTeamName),
+          AutoSettleMatcher.normalize(log.awayTeamName),
+          log.createdAtMillis,
+        )
+      }
+      .toMutableList()
+
     val leagues = dao.getLeaguesSnapshot().associateBy { it.id }
     val allTeams = dao.getTeamsSnapshot()
-    val teamsByLeague = allTeams.groupBy { it.leagueId }
+    val normalizedTeams = allTeams.map { it to AutoSettleMatcher.normalize(it.name) }
+    val normalizedByLeague = normalizedTeams.groupBy { it.first.leagueId }
+    val exactTeamByLeagueAndNorm = normalizedTeams.associate { (t, n) -> (t.leagueId to n) to t }
+    val exactTeamByNorm = normalizedTeams.associate { (t, n) -> n to t }
+
+    fun resolveTeam(leagueId: String, rawName: String): TeamEntity? {
+      val norm = AutoSettleMatcher.normalize(rawName)
+      if (norm.isBlank()) return null
+      exactTeamByLeagueAndNorm[leagueId to norm]?.let { return it }
+      normalizedByLeague[leagueId]?.firstOrNull { (_, tn) ->
+        AutoSettleMatcher.normalizedMatch(tn, norm)
+      }?.first?.let { return it }
+      exactTeamByNorm[norm]?.let { return it }
+      return normalizedTeams.firstOrNull { (_, tn) ->
+        AutoSettleMatcher.normalizedMatch(tn, norm)
+      }?.first
+    }
+
     val accuracyConfig = preferencesStore.state.value.toAccuracyConfig()
     val settledLogs = mutableListOf<PredictionLogEntity>()
 
@@ -370,22 +425,18 @@ class BetculatorRepository(context: Context) {
       val rfid = res.fixtureId
       if (!rfid.isNullOrBlank() && rfid in existingFixtureIds) continue
 
-      val alreadyLoggedByTeams = existingLogs.any { log ->
-        !log.isSeeded &&
-          kotlin.math.abs(log.createdAtMillis - matchTimeMs) <= 72L * 3_600_000L &&
-          AutoSettleMatcher.fuzzyTeamMatch(log.homeTeamName, res.homeTeamName) &&
-          AutoSettleMatcher.fuzzyTeamMatch(log.awayTeamName, res.awayTeamName)
+      val rHomeNorm = AutoSettleMatcher.normalize(res.homeTeamName)
+      val rAwayNorm = AutoSettleMatcher.normalize(res.awayTeamName)
+      val alreadyLoggedByTeams = existingNormalizedPairs.any { (eh, ea, ts) ->
+        kotlin.math.abs(ts - matchTimeMs) <= 72L * 3_600_000L &&
+          AutoSettleMatcher.normalizedMatch(eh, rHomeNorm) &&
+          AutoSettleMatcher.normalizedMatch(ea, rAwayNorm)
       }
       if (alreadyLoggedByTeams) continue
 
       val league = res.leagueId?.let { leagues[it] } ?: continue
-      val leagueTeams = teamsByLeague[league.id].orEmpty()
-      val homeTeam = leagueTeams.firstOrNull { AutoSettleMatcher.fuzzyTeamMatch(it.name, res.homeTeamName) }
-        ?: allTeams.firstOrNull { AutoSettleMatcher.fuzzyTeamMatch(it.name, res.homeTeamName) }
-        ?: continue
-      val awayTeam = leagueTeams.firstOrNull { AutoSettleMatcher.fuzzyTeamMatch(it.name, res.awayTeamName) }
-        ?: allTeams.firstOrNull { AutoSettleMatcher.fuzzyTeamMatch(it.name, res.awayTeamName) }
-        ?: continue
+      val homeTeam = resolveTeam(league.id, res.homeTeamName) ?: continue
+      val awayTeam = resolveTeam(league.id, res.awayTeamName) ?: continue
       if (homeTeam.id == awayTeam.id) continue
 
       val fc = DixonColesEngine.forecastMatch(
@@ -433,12 +484,13 @@ class BetculatorRepository(context: Context) {
         ),
       )
       if (!rfid.isNullOrBlank()) existingFixtureIds.add(rfid)
+      existingNormalizedPairs.add(Triple(rHomeNorm, rAwayNorm, matchTimeMs))
     }
 
     if (settledLogs.isNotEmpty()) {
       dao.insertPredictionLogs(settledLogs)
     }
-    return settledLogs.size
+    settledLogs.size
   }
 
   suspend fun syncFootballDataOrg(competitionCode: String = "PL", targetLeagueId: String = "epl"): ApiSyncResult {

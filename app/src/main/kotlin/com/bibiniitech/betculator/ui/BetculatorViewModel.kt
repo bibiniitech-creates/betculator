@@ -36,6 +36,7 @@ import com.bibiniitech.betculator.engine.TeamContextModifiers
 import com.bibiniitech.betculator.engine.TeamProfile
 import com.bibiniitech.betculator.engine.VolatilityLevel
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -44,6 +45,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -138,25 +140,22 @@ class BetculatorViewModel(application: Application) : AndroidViewModel(applicati
       repository.ensureSeeded()
       val prefs = repository.preferencesStore.state.value
       val liveFixturesAlreadyCached = repository.getFixturesSnapshot().filter { !it.isSeeded }
+      var needsSync = false
       if (liveFixturesAlreadyCached.isNotEmpty()) {
         val logged = repository.autoLogLiveFixtures(liveFixturesAlreadyCached)
-        if (logged > 0) {
-          // Pull latest shared feed immediately so recent played results also backfill & settle
-          if (prefs.sharedFeedUrl.isNotBlank()) {
-            isSyncingFlow.value = true
-            repository.syncSharedCacheFeed(prefs.sharedFeedUrl)
-            isSyncingFlow.value = false
-          }
+        if (logged > 0 || repository.countRealSettledLogs() == 0) {
+          needsSync = true
         }
       }
       if (prefs.autoSyncEnabled) {
         FeedSyncScheduler.schedulePeriodicSync(getApplication())
         val fourHoursMs = 4 * 3_600_000L
-        if (prefs.sharedFeedUrl.isNotBlank() && (System.currentTimeMillis() - prefs.lastSyncEpochMs) > fourHoursMs) {
-          isSyncingFlow.value = true
-          repository.syncSharedCacheFeed(prefs.sharedFeedUrl)
-          isSyncingFlow.value = false
+        if ((System.currentTimeMillis() - prefs.lastSyncEpochMs) > fourHoursMs) {
+          needsSync = true
         }
+      }
+      if (needsSync && prefs.sharedFeedUrl.isNotBlank()) {
+        syncSharedCacheFeed(prefs.sharedFeedUrl)
       }
     }
   }
@@ -347,7 +346,7 @@ class BetculatorViewModel(application: Application) : AndroidViewModel(applicati
       hasLiveFixtures = hasLiveFixtures,
       feedFreshnessLabel = freshnessLabel,
     )
-  }.stateIn(
+  }.flowOn(Dispatchers.Default).stateIn(
     scope = viewModelScope,
     started = SharingStarted.WhileSubscribed(5_000),
     initialValue = BetculatorUiState(),
@@ -450,11 +449,12 @@ class BetculatorViewModel(application: Application) : AndroidViewModel(applicati
   fun toggleFixtureTopPickInSlip(item: FixtureForecastItem) {
     val fc = item.forecast
     val rec = fc.topRecommendation
+    val fullSelection = expandTeamNamesInSelection(rec.selection, fc.homeTeam, fc.awayTeam)
     val leg = SlipLeg(
       id = "${item.fixture.id}_${rec.selection}",
-      matchLabel = "${fc.homeTeam.shortName} vs ${fc.awayTeam.shortName}",
+      matchLabel = "${fc.homeTeam.name} vs ${fc.awayTeam.name}",
       leagueName = fc.league.name,
-      selection = rec.selection,
+      selection = fullSelection,
       modelProbability = rec.modelProbability,
       decimalOdds = rec.decimalOdds,
     )
@@ -463,15 +463,31 @@ class BetculatorViewModel(application: Application) : AndroidViewModel(applicati
 
   fun toggleLabPickInSlip(selection: String, probability: Double, decimalOdds: Double?) {
     val fc = uiState.value.labForecast ?: return
+    val fullSelection = expandTeamNamesInSelection(selection, fc.homeTeam, fc.awayTeam)
     val leg = SlipLeg(
       id = "${fc.homeTeam.id}_${fc.awayTeam.id}_$selection",
-      matchLabel = "${fc.homeTeam.shortName} vs ${fc.awayTeam.shortName}",
+      matchLabel = "${fc.homeTeam.name} vs ${fc.awayTeam.name}",
       leagueName = fc.league.name,
-      selection = selection,
+      selection = fullSelection,
       modelProbability = probability,
       decimalOdds = decimalOdds,
     )
     toggleSlipLeg(leg)
+  }
+
+  private fun expandTeamNamesInSelection(
+    selection: String,
+    home: TeamProfile,
+    away: TeamProfile,
+  ): String {
+    var result = selection
+    if (home.shortName.isNotBlank()) {
+      result = result.replace(Regex("\\b${Regex.escape(home.shortName)}\\b"), home.name)
+    }
+    if (away.shortName.isNotBlank()) {
+      result = result.replace(Regex("\\b${Regex.escape(away.shortName)}\\b"), away.name)
+    }
+    return result
   }
 
   fun toggleSlipLeg(leg: SlipLeg) {
@@ -530,7 +546,7 @@ class BetculatorViewModel(application: Application) : AndroidViewModel(applicati
       s.legs.forEachIndexed { idx, leg ->
         val p = String.format(Locale.US, "%.1f%%", leg.modelProbability * 100.0)
         val o = leg.decimalOdds?.let { " @${it.fmt2()}" } ?: ""
-        appendLine("${idx + 1}. ${leg.matchLabel} — ${leg.selection} ($p$o)")
+        appendLine("${idx + 1}. [${leg.leagueName}] ${leg.matchLabel} — ${leg.selection} ($p$o)")
       }
       appendLine("Combined Model Prob: ${String.format(Locale.US, "%.1f%%", s.combinedModelProb * 100.0)} | Fair @${s.combinedFairOdds.fmt2()}")
       s.combinedEvPct?.let { appendLine("Expected Value: ${String.format(Locale.US, "%+.1f%%", it)}") }
@@ -800,7 +816,10 @@ class BetculatorViewModel(application: Application) : AndroidViewModel(applicati
     repository.preferencesStore.setMarketCalibrationBlend(rec.recommendedMarketBlend)
     repository.preferencesStore.setEloAnchorStrength(rec.recommendedEloAnchor)
     repository.preferencesStore.setStrictValueThreshold(rec.recommendedEdgeThresholdPct)
-    _snackbarEvents.tryEmit("Applied Auto-Tuned calibration weights")
+    repository.preferencesStore.setCalibrationTemperature(rec.recommendedTemperature)
+    _snackbarEvents.tryEmit(
+      "Applied Auto-Tune (Temp ${String.format(Locale.US, "%.2f", rec.recommendedTemperature)} • Market ${(rec.recommendedMarketBlend * 100).toInt()}%)",
+    )
   }
 
   // --- Settings & Sync ---
@@ -814,16 +833,22 @@ class BetculatorViewModel(application: Application) : AndroidViewModel(applicati
   }
 
   fun syncSharedCacheFeed(url: String) {
+    if (isSyncingFlow.value) return
     repository.preferencesStore.setSharedFeedUrl(url)
     viewModelScope.launch {
       isSyncingFlow.value = true
-      val res = repository.syncSharedCacheFeed(url)
-      BetculatorWidgetProvider.requestUpdate(getApplication())
-      if (res.success) {
-        BetculatorNotificationHelper.evaluateAndNotify(getApplication(), repository)
+      try {
+        val res = repository.syncSharedCacheFeed(url)
+        BetculatorWidgetProvider.requestUpdate(getApplication())
+        if (res.success) {
+          BetculatorNotificationHelper.evaluateAndNotify(getApplication(), repository)
+        }
+        _snackbarEvents.tryEmit("${res.provider}: ${res.message}")
+      } catch (err: Exception) {
+        _snackbarEvents.tryEmit("Sync error: ${err.message ?: "Unable to refresh"}")
+      } finally {
+        isSyncingFlow.value = false
       }
-      isSyncingFlow.value = false
-      _snackbarEvents.tryEmit("${res.provider}: ${res.message}")
     }
   }
 
@@ -858,6 +883,7 @@ class BetculatorViewModel(application: Application) : AndroidViewModel(applicati
   fun setEnableDixonColes(enabled: Boolean) = repository.preferencesStore.setEnableDixonColes(enabled)
   fun setEnableSmallSampleShrinkage(enabled: Boolean) = repository.preferencesStore.setEnableSmallSampleShrinkage(enabled)
   fun setStrictValueThreshold(thresholdPct: Double) = repository.preferencesStore.setStrictValueThreshold(thresholdPct)
+  fun setCalibrationTemperature(temperature: Double) = repository.preferencesStore.setCalibrationTemperature(temperature)
   fun setThemeMode(mode: ThemeMode) = repository.preferencesStore.setThemeMode(mode)
   fun setAccentTheme(accent: AppAccentTheme) = repository.preferencesStore.setAccentTheme(accent)
   fun dismissDisclaimer() = repository.preferencesStore.dismissDisclaimer()

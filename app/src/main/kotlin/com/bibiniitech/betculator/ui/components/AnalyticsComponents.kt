@@ -717,17 +717,26 @@ fun SlipLabDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
               ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                   Text(
-                    text = "${leg.matchLabel} • ${leg.selection}",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    text = leg.leagueName,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = primary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                   )
                   Text(
-                    text = "Model ${leg.modelProbability.pct1()}${leg.decimalOdds?.let { " • @${it.num2()}" } ?: ""}",
+                    text = leg.matchLabel,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text = "${leg.selection} • Model ${leg.modelProbability.pct1()}${leg.decimalOdds?.let { " • @${it.num2()}" } ?: ""}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
                 IconButton(onClick = { onRemoveLeg(leg.id) }, modifier = Modifier.size(28.dp)) {

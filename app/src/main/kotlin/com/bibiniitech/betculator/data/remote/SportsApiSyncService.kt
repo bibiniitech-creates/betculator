@@ -111,6 +111,12 @@ object SportsApiSyncService {
         val totalGf = row.optDouble("goalsFor", played * 1.3) / played
         val totalGa = row.optDouble("goalsAgainst", played * 1.2) / played
 
+        val hGf = hStat?.first ?: (totalGf * 1.12)
+        val hGa = hStat?.second ?: (totalGa * 0.90)
+        val aGf = aStat?.first ?: (totalGf * 0.88)
+        val aGa = aStat?.second ?: (totalGa * 1.10)
+        val inferredStyle = inferTacticalStyle(hGf, hGa, aGf, aGa, estimatedElo)
+
         val id = "${targetLeagueId}_fd_$remoteId"
         teamsMap[id] = TeamEntity(
           id = id,
@@ -118,16 +124,16 @@ object SportsApiSyncService {
           shortName = shortName,
           leagueId = targetLeagueId,
           eloRating = estimatedElo,
-          homeGoalsScoredPerGame = hStat?.first ?: (totalGf * 1.12),
-          homeGoalsConcededPerGame = hStat?.second ?: (totalGa * 0.90),
-          awayGoalsScoredPerGame = aStat?.first ?: (totalGf * 0.88),
-          awayGoalsConcededPerGame = aStat?.second ?: (totalGa * 1.10),
+          homeGoalsScoredPerGame = hGf,
+          homeGoalsConcededPerGame = hGa,
+          awayGoalsScoredPerGame = aGf,
+          awayGoalsConcededPerGame = aGa,
           homeXgFor = null,
           homeXgAgainst = null,
           awayXgFor = null,
           awayXgAgainst = null,
           matchesPlayed = played,
-          tacticalStyleName = TacticalStyle.POSSESSION.name,
+          tacticalStyleName = inferredStyle.name,
           badgeColorHex = paletteColorFor(name),
           formLast5 = form,
         )
@@ -375,23 +381,34 @@ object SportsApiSyncService {
     for (i in 0 until teamsArr.length()) {
       val t = teamsArr.getJSONObject(i)
       val name = t.optString("name", "Club")
+      val hGf = t.optDouble("homeGf", 1.50)
+      val hGa = t.optDouble("homeGa", 1.00)
+      val aGf = t.optDouble("awayGf", 1.05)
+      val aGa = t.optDouble("awayGa", 1.30)
+      val elo = t.optDouble("eloRating", 1650.0)
+      val rawStyle = t.optString("tacticalStyle", "").trim()
+      val styleName = if (rawStyle.isNotEmpty() && runCatching { TacticalStyle.valueOf(rawStyle) }.isSuccess) {
+        rawStyle
+      } else {
+        inferTacticalStyle(hGf, hGa, aGf, aGa, elo).name
+      }
       teams.add(
         TeamEntity(
           id = t.getString("id"),
           name = name,
           shortName = t.optString("shortName", name.take(3).uppercase(Locale.US)),
           leagueId = t.getString("leagueId"),
-          eloRating = t.optDouble("eloRating", 1650.0),
-          homeGoalsScoredPerGame = t.optDouble("homeGf", 1.50),
-          homeGoalsConcededPerGame = t.optDouble("homeGa", 1.00),
-          awayGoalsScoredPerGame = t.optDouble("awayGf", 1.05),
-          awayGoalsConcededPerGame = t.optDouble("awayGa", 1.30),
+          eloRating = elo,
+          homeGoalsScoredPerGame = hGf,
+          homeGoalsConcededPerGame = hGa,
+          awayGoalsScoredPerGame = aGf,
+          awayGoalsConcededPerGame = aGa,
           homeXgFor = t.optDouble("homeXgFor").takeIf { !it.isNaN() && it > 0.0 },
           homeXgAgainst = t.optDouble("homeXgAgainst").takeIf { !it.isNaN() && it > 0.0 },
           awayXgFor = t.optDouble("awayXgFor").takeIf { !it.isNaN() && it > 0.0 },
           awayXgAgainst = t.optDouble("awayXgAgainst").takeIf { !it.isNaN() && it > 0.0 },
           matchesPlayed = t.optInt("matchesPlayed", 14),
-          tacticalStyleName = t.optString("tacticalStyle", TacticalStyle.POSSESSION.name),
+          tacticalStyleName = styleName,
           badgeColorHex = paletteColorFor(name),
           formLast5 = t.optString("formLast5", "WDLWD"),
         ),
@@ -469,6 +486,27 @@ object SportsApiSyncService {
       recentResults = recentResults,
       generatedAtUtc = root.optString("generatedAtUtc", ""),
     )
+  }
+
+  fun inferTacticalStyle(
+    homeGf: Double,
+    homeGa: Double,
+    awayGf: Double,
+    awayGa: Double,
+    eloRating: Double,
+  ): TacticalStyle {
+    val avgGf = (homeGf + awayGf) / 2.0
+    val avgGa = (homeGa + awayGa) / 2.0
+    val awayToHomeAttack = awayGf / homeGf.coerceAtLeast(0.45)
+    return when {
+      avgGf >= 1.65 && avgGa >= 1.35 -> TacticalStyle.HIGH_PRESS
+      avgGf <= 1.15 && avgGa <= 1.15 -> TacticalStyle.LOW_BLOCK
+      awayToHomeAttack >= 0.88 && eloRating < 1820.0 -> TacticalStyle.COUNTER_ATTACK
+      homeGf >= 1.65 && homeGa <= 0.95 && eloRating < 1850.0 -> TacticalStyle.DIRECT_SET_PIECE
+      eloRating >= 1780.0 && avgGf >= 1.50 -> TacticalStyle.POSSESSION
+      avgGa <= 1.10 -> TacticalStyle.LOW_BLOCK
+      else -> TacticalStyle.COUNTER_ATTACK
+    }
   }
 
   private fun parseStandingTable(table: JSONArray?): Map<Int, Pair<Double, Double>> {

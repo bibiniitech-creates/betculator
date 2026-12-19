@@ -35,6 +35,7 @@ data class AppPreferences(
   val enableDixonColesCorrection: Boolean = true,
   val enableSmallSampleShrinkage: Boolean = true,
   val strictValueThresholdPct: Double = 3.0,
+  val calibrationTemperature: Double = 1.0,
   val themeMode: ThemeMode = ThemeMode.DARK,
   val accentTheme: AppAccentTheme = AppAccentTheme.EMERALD,
   val lastSyncStatus: String = "45 leagues cached offline • Ready",
@@ -58,6 +59,7 @@ data class AppPreferences(
     enableDixonColesCorrection = enableDixonColesCorrection,
     enableSmallSampleShrinkage = enableSmallSampleShrinkage,
     strictValueThresholdPct = strictValueThresholdPct,
+    calibrationTemperature = calibrationTemperature,
   )
 }
 
@@ -80,6 +82,7 @@ class PreferencesStore(context: Context) {
     enableDixonColesCorrection = prefs.getBoolean(KEY_ENABLE_DC, true),
     enableSmallSampleShrinkage = prefs.getBoolean(KEY_ENABLE_SHRINKAGE, true),
     strictValueThresholdPct = prefs.getFloat(KEY_EDGE_THRESHOLD, 3.0f).toDouble(),
+    calibrationTemperature = prefs.getFloat(KEY_CALIBRATION_TEMP, 1.0f).toDouble().coerceIn(0.60, 1.30),
     themeMode = runCatching {
       ThemeMode.valueOf(prefs.getString(KEY_THEME_MODE, ThemeMode.DARK.name) ?: ThemeMode.DARK.name)
     }.getOrDefault(ThemeMode.DARK),
@@ -144,6 +147,11 @@ class PreferencesStore(context: Context) {
 
   fun setStrictValueThreshold(thresholdPct: Double) {
     prefs.edit().putFloat(KEY_EDGE_THRESHOLD, thresholdPct.coerceIn(1.0, 10.0).toFloat()).apply()
+    _state.value = load()
+  }
+
+  fun setCalibrationTemperature(temperature: Double) {
+    prefs.edit().putFloat(KEY_CALIBRATION_TEMP, temperature.coerceIn(0.60, 1.30).toFloat()).apply()
     _state.value = load()
   }
 
@@ -229,6 +237,7 @@ class PreferencesStore(context: Context) {
     private const val KEY_ENABLE_DC = "enable_dixon_coles"
     private const val KEY_ENABLE_SHRINKAGE = "enable_small_sample_shrinkage"
     private const val KEY_EDGE_THRESHOLD = "strict_value_threshold_pct"
+    private const val KEY_CALIBRATION_TEMP = "calibration_temperature"
     private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_ACCENT_THEME = "accent_theme"
     private const val KEY_LAST_SYNC = "last_sync_status"
