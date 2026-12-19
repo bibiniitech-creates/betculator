@@ -241,6 +241,9 @@ class BetculatorRepository(context: Context) {
     res.fold(
       onSuccess = { payload ->
         runCatching {
+          for (lb in payload.leagueBaselines) {
+            dao.updateLeagueGoalBaselines(lb.leagueId, lb.avgHomeGoals, lb.avgAwayGoals)
+          }
           if (payload.teams.isNotEmpty()) dao.upsertTeams(payload.teams)
           if (payload.fixtures.isNotEmpty()) {
             upsertFixturesPreservingWatchlist(payload.fixtures)

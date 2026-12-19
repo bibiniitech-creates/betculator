@@ -252,38 +252,84 @@ object DixonColesEngine {
       onAwayDelta = { awayAttackMult *= (1.0 + it) },
     )
 
-    val finalLambdaHome = (baseLambdaHome * homeAttackMult * awayDefenseConcedeMult)
+    val rawLambdaHome = (baseLambdaHome * homeAttackMult * awayDefenseConcedeMult)
       .coerceIn(MIN_LAMBDA, MAX_LAMBDA)
-    val finalLambdaAway = (baseLambdaAway * awayAttackMult * homeDefenseConcedeMult)
+    val rawLambdaAway = (baseLambdaAway * awayAttackMult * homeDefenseConcedeMult)
       .coerceIn(MIN_LAMBDA, MAX_LAMBDA)
 
-    // 5. Build dynamic Dixon-Coles & diagonal-calibrated Scoreline Probability Matrix (0..7 x 0..7)
-    val totalExpectedGoals = finalLambdaHome + finalLambdaAway
-    val lambdaGap = abs(finalLambdaHome - finalLambdaAway)
-    val dynamicRhoBoost = when {
-      !activeConfig.enableDixonColesCorrection -> 0.0
-      else -> {
-        var extra = 0.0
-        if (totalExpectedGoals < 2.45) extra -= 0.025
-        if (lambdaGap < 0.35) extra -= 0.020
-        if (context.stakes == MatchStakes.DERBY_RIVALRY || context.stakes == MatchStakes.RELEGATION_FIGHT) {
-          extra -= 0.020
+    // 5. Power-Method Market Odds Devigging & Market-Aligned Scoreline Matrix
+    val (margin1X2, devig1X2) = devigThreeWay(odds.homeOdds, odds.drawOdds, odds.awayOdds)
+    val (_, devigOU25) = devigTwoWay(odds.over25Odds, odds.under25Odds)
+    val (_, devigBtts) = devigTwoWay(odds.bttsYesOdds, odds.bttsNoOdds)
+    val marketBlend = activeConfig.marketCalibrationBlend.coerceIn(0.0, 0.45)
+
+    fun resolveRhoAndDrawBoost(lamH: Double, lamA: Double): Pair<Double, Double> {
+      if (!activeConfig.enableDixonColesCorrection) return Pair(0.0, 0.0)
+      val tot = lamH + lamA
+      val gap = abs(lamH - lamA)
+      var extra = 0.0
+      if (tot < 2.45) extra -= 0.025
+      if (gap < 0.35) extra -= 0.020
+      if (context.stakes == MatchStakes.DERBY_RIVALRY || context.stakes == MatchStakes.RELEGATION_FIGHT) {
+        extra -= 0.020
+      }
+      val rhoVal = (league.dixonColesRho + extra).coerceIn(-0.18, 0.0)
+      val diagBoost = (0.065 + if (gap < 0.35) 0.030 else 0.0).coerceIn(0.0, 0.11)
+      return Pair(rhoVal, diagBoost)
+    }
+
+    val (rawRho, rawDiagBoost) = resolveRhoAndDrawBoost(rawLambdaHome, rawLambdaAway)
+    val rawMatrix = buildDixonColesMatrix(rawLambdaHome, rawLambdaAway, rawRho, rawDiagBoost)
+
+    var rawPHome = 0.0
+    var rawPDraw = 0.0
+    var rawPAway = 0.0
+    var rawPOver25 = 0.0
+    for (h in 0..MAX_GOALS) {
+      for (a in 0..MAX_GOALS) {
+        val p = rawMatrix[h][a]
+        when {
+          h > a -> rawPHome += p
+          h == a -> rawPDraw += p
+          else -> rawPAway += p
         }
-        extra
+        if (h + a >= 3) rawPOver25 += p
       }
     }
-    val effectiveRho = if (activeConfig.enableDixonColesCorrection) {
-      (league.dixonColesRho + dynamicRhoBoost).coerceIn(-0.18, 0.0)
-    } else {
-      0.0
+
+    // Gently align matrix lambdas toward sharp market consensus so ALL derived markets
+    // (Over/Under, BTTS, Asian Handicaps, Clean Sheets, Halves, Top Scorelines) reflect late team news.
+    var finalLambdaHome = rawLambdaHome
+    var finalLambdaAway = rawLambdaAway
+    val hasMarketLambdaNudge = marketBlend > 0.0 && (devig1X2 != null || devigOU25 != null)
+    if (hasMarketLambdaNudge) {
+      val sideTilt = if (devig1X2 != null) {
+        val mktLogRatio = ln(devig1X2.first.coerceAtLeast(1e-4) / devig1X2.third.coerceAtLeast(1e-4))
+        val modLogRatio = ln(rawPHome.coerceAtLeast(1e-4) / rawPAway.coerceAtLeast(1e-4))
+        exp(0.22 * marketBlend * (mktLogRatio - modLogRatio)).coerceIn(0.88, 1.14)
+      } else {
+        1.0
+      }
+      val totalScale = if (devigOU25 != null) {
+        val ouDiff = (devigOU25.first - rawPOver25).coerceIn(-0.25, 0.25)
+        exp(0.45 * marketBlend * ouDiff).coerceIn(0.92, 1.08)
+      } else {
+        1.0
+      }
+      finalLambdaHome = (rawLambdaHome * sideTilt * totalScale).coerceIn(MIN_LAMBDA, MAX_LAMBDA)
+      finalLambdaAway = (rawLambdaAway / sideTilt * totalScale).coerceIn(MIN_LAMBDA, MAX_LAMBDA)
     }
-    // Karlis-Ntzoufras mild diagonal draw calibration for 0-0 / 1-1 / 2-2 cells
-    val drawInflation = if (activeConfig.enableDixonColesCorrection) {
-      (0.065 + if (lambdaGap < 0.35) 0.030 else 0.0).coerceIn(0.0, 0.11)
+
+    val (effectiveRho, drawInflation) = if (hasMarketLambdaNudge) {
+      resolveRhoAndDrawBoost(finalLambdaHome, finalLambdaAway)
     } else {
-      0.0
+      Pair(rawRho, rawDiagBoost)
     }
-    val matrix = buildDixonColesMatrix(finalLambdaHome, finalLambdaAway, effectiveRho, drawInflation)
+    val matrix = if (hasMarketLambdaNudge) {
+      buildDixonColesMatrix(finalLambdaHome, finalLambdaAway, effectiveRho, drawInflation)
+    } else {
+      rawMatrix
+    }
 
     var pHome = 0.0
     var pDraw = 0.0
@@ -311,18 +357,10 @@ object DixonColesEngine {
       }
     }
 
-    // 6. Power-Method Market Odds Devigging, Log-Linear Market Pooling & Temperature Scaling
-    val (margin1X2, devig1X2) = devigThreeWay(odds.homeOdds, odds.drawOdds, odds.awayOdds)
-    val (_, devigOU25) = devigTwoWay(odds.over25Odds, odds.under25Odds)
-    val (_, devigBtts) = devigTwoWay(odds.bttsYesOdds, odds.bttsNoOdds)
-
-    val marketBlend = activeConfig.marketCalibrationBlend.coerceIn(0.0, 0.45)
-    val rawPHome = pHome
-    val rawPDraw = pDraw
-    val rawPAway = pAway
+    // 6. Residual Log-Linear Market Pooling on 1X2 & Persisted Auto-Tune Temperature Scaling
     if (devig1X2 != null && marketBlend > 0.0) {
-      // Log-Linear (Geometric) Opinion Pooling: p_i ∝ p_model_i^(1-w) * p_market_i^w
-      val w = marketBlend
+      // Residual geometric pooling (0.55x weight since lambdas already absorbed ~45% of the tilt)
+      val w = (marketBlend * 0.55).coerceIn(0.0, 0.35)
       val bH = pHome.coerceAtLeast(1e-5).pow(1.0 - w) * devig1X2.first.coerceAtLeast(1e-5).pow(w)
       val bD = pDraw.coerceAtLeast(1e-5).pow(1.0 - w) * devig1X2.second.coerceAtLeast(1e-5).pow(w)
       val bA = pAway.coerceAtLeast(1e-5).pow(1.0 - w) * devig1X2.third.coerceAtLeast(1e-5).pow(w)
@@ -334,9 +372,9 @@ object DixonColesEngine {
         ExplanationFactor(
           title = "Market Anchor Blend (${(marketBlend * 100).toInt()}%)",
           side = FactorSide.BOTH,
-          attackDeltaPct = 0.0,
-          defenseDeltaPct = 0.0,
-          rationale = "Log-linearly pools statistical 1X2 (${(rawPHome * 100).toInt()}/${(rawPDraw * 100).toInt()}/${(rawPAway * 100).toInt()}%) with power-devigged market consensus to guard against unmodeled team news.",
+          attackDeltaPct = ((finalLambdaHome / rawLambdaHome) - 1.0) * 100.0,
+          defenseDeltaPct = ((finalLambdaAway / rawLambdaAway) - 1.0) * 100.0,
+          rationale = "Aligns score matrix lambdas & log-linearly pools 1X2 (${(rawPHome * 100).toInt()}/${(rawPDraw * 100).toInt()}/${(rawPAway * 100).toInt()}%) with power-devigged market consensus across all markets.",
         ),
       )
     }

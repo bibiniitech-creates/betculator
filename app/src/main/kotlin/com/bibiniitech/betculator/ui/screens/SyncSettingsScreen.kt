@@ -87,6 +87,7 @@ fun SyncSettingsScreen(
   onSetEnableDixonColes: (Boolean) -> Unit,
   onSetEnableShrinkage: (Boolean) -> Unit,
   onSetEdgeThreshold: (Double) -> Unit,
+  onSetCalibrationTemperature: (Double) -> Unit,
   onSaveSharedFeedUrl: (String) -> Unit,
   onSyncSharedFeed: (String) -> Unit,
   onSetAutoSyncEnabled: (Boolean) -> Unit,
@@ -316,6 +317,48 @@ fun SyncSettingsScreen(
                 modifier = Modifier.weight(1f),
               )
             }
+          }
+
+          // Calibration Temperature (Auto-Tune τ)
+          val tau = prefs.calibrationTemperature
+          val tauTag = when {
+            tau < 0.96 -> "Softened"
+            tau > 1.04 -> "Sharpened"
+            else -> "Neutral"
+          }
+          Column {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Calibration Temperature (τ)", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold))
+                MetricInfoButton(
+                  title = "Probability Temperature (τ)",
+                  explanation = "Set automatically by Auto-Tune or manually adjusted. Values below 1.00 soften overconfident favorites; values above 1.00 sharpen conservative forecasts; 1.00 is raw neutral output.",
+                )
+              }
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                  text = "${String.format(java.util.Locale.US, "%.2f", tau)} ($tauTag)",
+                  style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                  color = primary,
+                )
+                if (kotlin.math.abs(tau - 1.0) > 0.01) {
+                  OutlinedButton(
+                    onClick = { onSetCalibrationTemperature(1.0) },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.height(26.dp),
+                    shape = RoundedCornerShape(8.dp),
+                  ) {
+                    Text("Reset", style = MaterialTheme.typography.labelSmall)
+                  }
+                }
+              }
+            }
+            Slider(
+              value = tau.toFloat().coerceIn(0.65f, 1.25f),
+              onValueChange = { onSetCalibrationTemperature((it * 20f).roundToInt() / 20.0) },
+              valueRange = 0.65f..1.25f,
+              steps = 11,
+            )
           }
 
           HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

@@ -265,4 +265,35 @@ class DixonColesEngineTest {
       fc.topRecommendation.modelProbability >= 0.64,
     )
   }
+
+  @Test
+  fun marketAnchorBlendAlignsDerivedMarketsAndLambdasWithSharpOdds() {
+    // Market strongly favors Away + low-scoring Under 2.5 despite strongHome's season stats (e.g. major rotation news)
+    val sharpOdds = MarketOddsInput(
+      homeOdds = 3.80,
+      drawOdds = 3.20,
+      awayOdds = 2.05,
+      over25Odds = 2.40,
+      under25Odds = 1.60,
+    )
+    val pure = DixonColesEngine.forecastMatch(
+      homeTeam = strongHome,
+      awayTeam = midAway,
+      league = epl,
+      odds = sharpOdds,
+      config = ModelAccuracyConfig(marketCalibrationBlend = 0.0),
+    )
+    val aligned = DixonColesEngine.forecastMatch(
+      homeTeam = strongHome,
+      awayTeam = midAway,
+      league = epl,
+      odds = sharpOdds,
+      config = ModelAccuracyConfig(marketCalibrationBlend = 0.30),
+    )
+
+    assertTrue("Market alignment should lower home lambda when market backs away", aligned.lambdaHome < pure.lambdaHome)
+    assertTrue("Market alignment should lower Over 2.5 prob when market prices Under 2.5 at 1.60", aligned.probOver25 < pure.probOver25)
+    assertTrue("Derived Asian Handicap should shift consistently with sharp odds", aligned.extendedMarkets.awayAhMinus05 > pure.extendedMarkets.awayAhMinus05)
+    assertEquals(1.0, aligned.scoreMatrix.sumOf { it.sum() }, 1e-6)
+  }
 }

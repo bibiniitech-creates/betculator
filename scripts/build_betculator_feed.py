@@ -396,6 +396,11 @@ def enrich_league_teams_from_finished_matches(
     )
     league_home_mean = max(0.75, sum(m[3] for m in parsed) / len(parsed))
     league_away_mean = max(0.55, sum(m[4] for m in parsed) / len(parsed))
+    # Empirical-Bayes shrunk live seasonal league baseline (prior = 25 matches)
+    n_m = len(parsed)
+    prior_m = 25.0
+    shrunk_home_mean = round((n_m * league_home_mean + prior_m * def_hgf) / (n_m + prior_m), 2)
+    shrunk_away_mean = round((n_m * league_away_mean + prior_m * def_agf) / (n_m + prior_m), 2)
 
     # Pass 1: Sequential Goal-Margin Elo + raw venue aggregates for opponent adjustment
     seq_elo: dict[str, float] = {}
@@ -512,6 +517,147 @@ def enrich_league_teams_from_finished_matches(
         team["tacticalStyle"] = infer_tactical_style(
             team["homeGf"], team["homeGa"], team["awayGf"], team["awayGa"], team["eloRating"], base_elo
         )
+
+    return {
+        "avgHomeGoals": shrunk_home_mean,
+        "avgAwayGoals": shrunk_away_mean,
+        "sampleMatches": n_m,
+    }
+
+
+def apply_incremental_apif_elo(
+    recent_results: dict[str, dict],
+    teams_by_id: dict[str, dict],
+    processed_elo_ids: list[str],
+) -> list[str]:
+    """
+    Applies sequential goal-margin Elo & form updates for finished API-Football results
+    so the 35 non-football-data.org leagues also build real opponent-adjusted ratings over time.
+    """
+    seen = set(processed_elo_ids)
+    # Build (league_id, norm_name) -> team_id lookup for apif teams
+    lookup: dict[tuple[str, str], str] = {}
+    for tid, t in teams_by_id.items():
+        if "_apif_" in tid:
+            n = normalize_name(t.get("name", ""))
+            if n:
+                lookup[(t.get("leagueId", ""), n)] = tid
+
+    candidates: list[tuple[str, dict]] = []
+    for rfid, r in recent_results.items():
+        if not rfid.startswith("apif_") or rfid in seen:
+            continue
+        candidates.append((rfid, r))
+    candidates.sort(key=lambda x: x[1].get("utcDate", ""))
+
+    high_home_adv_leagues = {"gpl", "npfl", "caf_cl", "caf_cc", "alg_l1", "tun_l1", "mar_botola"}
+    k_factor = 22.0
+
+    for rfid, r in candidates:
+        lid = r.get("leagueId", "")
+        hn = normalize_name(r.get("homeTeamName", ""))
+        an = normalize_name(r.get("awayTeamName", ""))
+        hid = lookup.get((lid, hn))
+        aid = lookup.get((lid, an))
+        if not hid or not aid or hid == aid:
+            continue
+        ht = teams_by_id[hid]
+        at = teams_by_id[aid]
+        hg = int(r.get("homeGoals", 0))
+        ag = int(r.get("awayGoals", 0))
+        home_adv = 95.0 if lid in high_home_adv_leagues else 65.0
+
+        eh = float(ht.get("eloRating", 1650.0))
+        ea = float(at.get("eloRating", 1650.0))
+        exp_h = 1.0 / (1.0 + 10.0 ** (-((eh + home_adv) - ea) / 400.0))
+        act_h = 1.0 if hg > ag else (0.5 if hg == ag else 0.0)
+        gd = abs(hg - ag)
+        margin_mult = 1.0 if gd <= 1 else (1.5 if gd == 2 else (11.0 + gd) / 8.0)
+        delta = k_factor * margin_mult * (act_h - exp_h)
+
+        ht["eloRating"] = round(max(1380.0, min(2040.0, eh + delta)), 1)
+        at["eloRating"] = round(max(1380.0, min(2040.0, ea - delta)), 1)
+
+        # Gentle EMA update on venue goal rates (alpha = 0.12)
+        alpha = 0.12
+        ht["homeGf"] = round(max(0.3, min(3.8, (1.0 - alpha) * float(ht.get("homeGf", 1.5)) + alpha * hg)), 2)
+        ht["homeGa"] = round(max(0.3, min(3.5, (1.0 - alpha) * float(ht.get("homeGa", 1.0)) + alpha * ag)), 2)
+        at["awayGf"] = round(max(0.3, min(3.5, (1.0 - alpha) * float(at.get("awayGf", 1.0)) + alpha * ag)), 2)
+        at["awayGa"] = round(max(0.3, min(3.8, (1.0 - alpha) * float(at.get("awayGa", 1.3)) + alpha * hg)), 2)
+
+        h_res = "W" if hg > ag else ("D" if hg == ag else "L")
+        a_res = "W" if ag > hg else ("D" if ag == hg else "L")
+        ht["formLast5"] = (str(ht.get("formLast5", "WDLWD")) + h_res)[-5:]
+        at["formLast5"] = (str(at.get("formLast5", "WDLWD")) + a_res)[-5:]
+
+        base_elo = LEAGUE_BASELINE_DEFAULTS.get(lid, (1650.0, 1.5, 1.0, 1.0, 1.3))[0]
+        ht["tacticalStyle"] = infer_tactical_style(ht["homeGf"], ht["homeGa"], ht["awayGf"], ht["awayGa"], ht["eloRating"], base_elo)
+        at["tacticalStyle"] = infer_tactical_style(at["homeGf"], at["homeGa"], at["awayGf"], at["awayGa"], at["eloRating"], base_elo)
+
+        seen.add(rfid)
+        processed_elo_ids.append(rfid)
+
+    return processed_elo_ids[-1500:]
+
+
+def apply_injury_burden(
+    fx_entry: dict,
+    side: str,
+    entries: list[tuple[str, float, str]],
+) -> None:
+    """
+    Maps real API-Football missing/questionable player lists onto Betculator's injury flags.
+    API-Football v3 /injuries omits player.position, so we combine any available position hint
+    with confirmed squad absence burden (deduplicated by player name).
+    """
+    dedup: dict[str, tuple[float, str]] = {}
+    for pname, weight, pos in entries:
+        key = pname.strip().lower() or f"anon_{len(dedup)}"
+        prev_w, prev_pos = dedup.get(key, (0.0, ""))
+        dedup[key] = (max(prev_w, weight), pos or prev_pos)
+
+    if not dedup:
+        return
+
+    # 1. Apply explicit position hints when available
+    for _, (_, pos) in dedup.items():
+        if pos:
+            apply_injury_role(fx_entry, side, pos)
+
+    # 2. Apply squad absence burden thresholds (missing = 1.0, questionable = 0.5)
+    total_burden = sum(w for w, _ in dedup.values())
+    if total_burden >= 4.0:
+        fx_entry[f"{side}StrikerOut"] = True
+        fx_entry[f"{side}PlaymakerOut"] = True
+        fx_entry[f"{side}DefenderOrGkOut"] = True
+    elif total_burden >= 2.0:
+        fx_entry[f"{side}StrikerOut"] = True
+        fx_entry[f"{side}DefenderOrGkOut"] = True
+    elif total_burden >= 1.0:
+        if not (
+            fx_entry.get(f"{side}StrikerOut")
+            or fx_entry.get(f"{side}PlaymakerOut")
+            or fx_entry.get(f"{side}DefenderOrGkOut")
+        ):
+            fx_entry[f"{side}PlaymakerOut"] = True
+
+    # 3. Append missing player summary to researchNote for transparency in Match Lab
+    confirmed_names = [
+        name for name, (w, _) in (
+            (orig_name, dedup[orig_name.strip().lower()])
+            for orig_name, _, _ in entries
+            if orig_name.strip() and orig_name.strip().lower() in dedup
+        )
+        if w >= 0.5
+    ]
+    unique_names = list(dict.fromkeys(confirmed_names))[:3]
+    if unique_names:
+        tag = "H" if side == "home" else "A"
+        extra = f"+{len(dedup) - len(unique_names)}" if len(dedup) > len(unique_names) else ""
+        note_part = f"Missing {tag}: {', '.join(unique_names)}{extra}"
+        existing = fx_entry.get("researchNote", "")
+        if note_part not in existing:
+            fx_entry["researchNote"] = f"{existing} • {note_part}".strip(" •")
 
 
 def weighted_harmonic_odds(weighted_prices: list[tuple[float, float]]) -> float:
@@ -725,6 +871,13 @@ def main():
         k: int(v) for k, v in (prev_meta.get("tableSizes") or {}).items()
     }
 
+    league_baselines: dict[str, dict] = {
+        k: dict(v)
+        for k, v in (prev.get("leagueBaselines") or {}).items()
+        if isinstance(v, dict)
+    }
+    processed_elo_ids: list[str] = list(prev_meta.get("processedEloFixtureIds") or [])
+
     fd_calls = 0
     apif_state: dict = {"calls": 0, "remaining": None}
     prev_gen_dt = parse_iso_utc(prev.get("generatedAtUtc", ""))
@@ -809,12 +962,14 @@ def main():
                 )
                 fd_calls += 1
                 all_finished_matches = finished.get("matches", [])
-                enrich_league_teams_from_finished_matches(
+                fd_baseline = enrich_league_teams_from_finished_matches(
                     league_id=league_id,
                     finished_matches=all_finished_matches,
                     teams_by_id=teams_by_id,
                     now_utc=now_utc,
                 )
+                if fd_baseline:
+                    league_baselines[league_id] = fd_baseline
                 for fm in all_finished_matches[-30:]:
                     fdt = parse_iso_utc(fm.get("utcDate", ""))
                     if fdt:
@@ -1097,7 +1252,7 @@ def main():
         if fixtures_by_id and (apif_state["remaining"] is None or apif_state["remaining"] > APIF_MIN_REMAINING_FOR_EXTRAS):
             # Build fast lookup maps for both exact API-Football fixture IDs and normalized team names (for FD fixtures)
             apif_fx_lookup: dict[int, dict] = {}
-            team_name_to_fixtures: dict[str, list[tuple[dict, str]]] = {}
+            team_fixtures_list: list[tuple[str, dict, str, datetime | None]] = []
             for fx_entry in fixtures_by_id.values():
                 fid = fx_entry["id"]
                 if fid.startswith("apif_"):
@@ -1105,16 +1260,21 @@ def main():
                         apif_fx_lookup[int(fid.split("_")[-1])] = fx_entry
                     except ValueError:
                         pass
+                fdt = parse_iso_utc(fx_entry.get("utcDate", ""))
                 h_norm = normalize_name(teams_by_id.get(fx_entry["homeTeamId"], {}).get("name", ""))
                 a_norm = normalize_name(teams_by_id.get(fx_entry["awayTeamId"], {}).get("name", ""))
                 if h_norm:
-                    team_name_to_fixtures.setdefault(h_norm, []).append((fx_entry, "home"))
+                    team_fixtures_list.append((h_norm, fx_entry, "home", fdt))
                 if a_norm:
-                    team_name_to_fixtures.setdefault(a_norm, []).append((fx_entry, "away"))
+                    team_fixtures_list.append((a_norm, fx_entry, "away", fdt))
+
+            # Collect injury entries per (fixture_id, side) so we aggregate real squad absence burden
+            collected_injuries: dict[tuple[str, str], list[tuple[str, float, str]]] = {}
 
             for inj_date in injury_dates:
                 if apif_state["remaining"] is not None and apif_state["remaining"] <= APIF_MIN_REMAINING_FOR_EXTRAS:
                     break
+                inj_dt = parse_iso_utc(f"{inj_date}T12:00:00Z")
                 try:
                     resp, rheaders = http_get_json_with_headers(
                         f"https://v3.football.api-sports.io/injuries?date={inj_date}",
@@ -1135,10 +1295,15 @@ def main():
                         if lg_id not in all_known_apif_ids:
                             continue
                         player = item.get("player") or {}
-                        reason = (player.get("type") or "").lower()
-                        if "missing" not in reason and "questionable" not in reason:
+                        p_type = (player.get("type") or "").lower()
+                        p_reason = (player.get("reason") or "").lower()
+                        is_missing = "missing" in p_type or "suspend" in p_reason or "red card" in p_reason
+                        is_questionable = "questionable" in p_type or "doubt" in p_type
+                        if not (is_missing or is_questionable):
                             continue
-                        pos = player.get("position") or ""
+                        weight = 1.0 if is_missing else 0.5
+                        pname = str(player.get("name") or "").strip()
+                        pos = str(player.get("position") or "")
                         team_obj = item.get("team") or {}
                         team_api_id = team_obj.get("id")
                         team_norm = normalize_name(team_obj.get("name") or "")
@@ -1148,20 +1313,28 @@ def main():
                         matched_fx = apif_fx_lookup.get(fx_api_id) if fx_api_id is not None else None
                         if matched_fx is not None and team_api_id is not None:
                             if matched_fx["homeTeamId"].endswith(f"_{team_api_id}"):
-                                apply_injury_role(matched_fx, "home", pos)
+                                collected_injuries.setdefault((matched_fx["id"], "home"), []).append((pname, weight, pos))
                             elif matched_fx["awayTeamId"].endswith(f"_{team_api_id}"):
-                                apply_injury_role(matched_fx, "away", pos)
+                                collected_injuries.setdefault((matched_fx["id"], "away"), []).append((pname, weight, pos))
                             continue
 
-                        # Normalized team-name fallback for football-data.org fixtures
-                        if team_norm and team_norm in team_name_to_fixtures:
-                            for candidate_fx, side in team_name_to_fixtures[team_norm]:
-                                if candidate_fx.get("utcDate", "").startswith(inj_date):
-                                    apply_injury_role(candidate_fx, side, pos)
+                        # Fuzzy normalized team-name + ±1 day window fallback (covers football-data.org fixtures)
+                        if team_norm and len(team_norm) >= 3:
+                            for cand_norm, candidate_fx, side, fdt in team_fixtures_list:
+                                if not (team_norm == cand_norm or team_norm in cand_norm or cand_norm in team_norm):
+                                    continue
+                                if inj_dt is not None and fdt is not None and abs((fdt - inj_dt).total_seconds()) > 36 * 3600:
+                                    continue
+                                collected_injuries.setdefault((candidate_fx["id"], side), []).append((pname, weight, pos))
                     time.sleep(APIF_CALL_SLEEP_SECONDS)
                 except Exception as exc:
                     print(f"[WARN] API-Football injuries date={inj_date} skipped: {exc}")
                     time.sleep(APIF_CALL_SLEEP_SECONDS)
+
+            for (fid, side), entries in collected_injuries.items():
+                fx_entry = fixtures_by_id.get(fid)
+                if fx_entry is not None:
+                    apply_injury_burden(fx_entry, side, entries)
 
     # -----------------------------------------------------------------------
     # 3. The Odds API (all 34 mapped leagues, 1 credit/call via regions=eu,
@@ -1257,6 +1430,28 @@ def main():
             except Exception as exc:
                 print(f"[WARN] The Odds API {sport_key} skipped: {exc}")
 
+    # Apply incremental sequential goal-margin Elo to finished API-Football results
+    processed_elo_ids = apply_incremental_apif_elo(recent_results_by_id, teams_by_id, processed_elo_ids)
+
+    # Derive live seasonal league goal baselines for API-Football leagues with >= 10 standings teams
+    apif_teams_by_lg: dict[str, list[dict]] = {}
+    for tid, t in teams_by_id.items():
+        if "_apif_" in tid and int(t.get("matchesPlayed", 0)) >= 6:
+            apif_teams_by_lg.setdefault(t.get("leagueId", ""), []).append(t)
+    for lid, lg_teams in apif_teams_by_lg.items():
+        if lid in fd_synced_leagues or len(lg_teams) < 10:
+            continue
+        _, def_hgf, _, def_agf, _ = LEAGUE_BASELINE_DEFAULTS.get(lid, (1650.0, 1.52, 1.05, 1.08, 1.32))
+        emp_h = sum(float(t.get("homeGf", def_hgf)) for t in lg_teams) / len(lg_teams)
+        emp_a = sum(float(t.get("awayGf", def_agf)) for t in lg_teams) / len(lg_teams)
+        w_emp = len(lg_teams)
+        prior_t = 6.0
+        league_baselines[lid] = {
+            "avgHomeGoals": round((w_emp * emp_h + prior_t * def_hgf) / (w_emp + prior_t), 2),
+            "avgAwayGoals": round((w_emp * emp_a + prior_t * def_agf) / (w_emp + prior_t), 2),
+            "sampleMatches": sum(int(t.get("matchesPlayed", 0)) for t in lg_teams) // 2,
+        }
+
     # Prune stale teams not referenced by any fixture or standings cache bloat (> 1,200 teams)
     active_team_ids = {
         tid
@@ -1281,6 +1476,7 @@ def main():
     OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "generatedAtUtc": now_utc.isoformat(),
+        "leagueBaselines": league_baselines,
         "teams": output_teams,
         "fixtures": list(fixtures_by_id.values()),
         "recentResults": list(recent_results_by_id.values()),
@@ -1292,6 +1488,7 @@ def main():
             "apiFootballRemaining": apif_state["remaining"],
             "teamPositions": pos_by_team,
             "tableSizes": table_size_by_league,
+            "processedEloFixtureIds": processed_elo_ids,
         },
     }
     OUT_FILE.write_text(json.dumps(payload, indent=2), encoding="utf-8")

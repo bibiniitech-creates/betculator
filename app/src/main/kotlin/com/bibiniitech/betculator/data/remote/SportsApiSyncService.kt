@@ -38,10 +38,17 @@ data class FinishedMatchResult(
   val utcDate: String = "",
 )
 
+data class LeagueBaselineUpdate(
+  val leagueId: String,
+  val avgHomeGoals: Double,
+  val avgAwayGoals: Double,
+)
+
 data class FootballDataPayload(
   val teams: List<TeamEntity>,
   val fixtures: List<FixtureEntity>,
   val recentResults: List<FinishedMatchResult> = emptyList(),
+  val leagueBaselines: List<LeagueBaselineUpdate> = emptyList(),
   val generatedAtUtc: String = "",
 )
 
@@ -480,10 +487,26 @@ object SportsApiSyncService {
       )
     }
 
+    val leagueBaselines = mutableListOf<LeagueBaselineUpdate>()
+    val baselinesObj = root.optJSONObject("leagueBaselines")
+    if (baselinesObj != null) {
+      val keys = baselinesObj.keys()
+      while (keys.hasNext()) {
+        val lid = keys.next()
+        val entry = baselinesObj.optJSONObject(lid) ?: continue
+        val avgH = entry.optDouble("avgHomeGoals", Double.NaN)
+        val avgA = entry.optDouble("avgAwayGoals", Double.NaN)
+        if (!avgH.isNaN() && !avgA.isNaN() && avgH in 0.70..2.80 && avgA in 0.50..2.40) {
+          leagueBaselines.add(LeagueBaselineUpdate(lid, avgH, avgA))
+        }
+      }
+    }
+
     return FootballDataPayload(
       teams = teams,
       fixtures = fixtures,
       recentResults = recentResults,
+      leagueBaselines = leagueBaselines,
       generatedAtUtc = root.optString("generatedAtUtc", ""),
     )
   }

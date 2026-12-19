@@ -18,6 +18,13 @@ interface BetculatorDao {
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsertLeagues(leagues: List<LeagueEntity>)
 
+  @Query("UPDATE leagues SET avgHomeGoals = :avgHomeGoals, avgAwayGoals = :avgAwayGoals WHERE id = :leagueId")
+  suspend fun updateLeagueGoalBaselines(
+    leagueId: String,
+    avgHomeGoals: Double,
+    avgAwayGoals: Double,
+  )
+
   @Query("SELECT * FROM teams ORDER BY eloRating DESC")
   fun observeTeams(): Flow<List<TeamEntity>>
 

@@ -307,6 +307,7 @@ fun BetculatorApp(
           onSetEnableDixonColes = viewModel::setEnableDixonColes,
           onSetEnableShrinkage = viewModel::setEnableSmallSampleShrinkage,
           onSetEdgeThreshold = viewModel::setStrictValueThreshold,
+          onSetCalibrationTemperature = viewModel::setCalibrationTemperature,
           onSaveSharedFeedUrl = viewModel::saveSharedFeedUrl,
           onSyncSharedFeed = viewModel::syncSharedCacheFeed,
           onSetAutoSyncEnabled = viewModel::setAutoSyncEnabled,
