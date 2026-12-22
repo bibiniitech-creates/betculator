@@ -1,5 +1,5 @@
 {
-  "generatedAtUtc": "2026-12-22T08:00:07.642165+00:00",
+  "generatedAtUtc": "2026-12-22T18:42:17.234831+00:00",
   "leagueBaselines": {
     "epl": {
       "avgHomeGoals": 1.58,
@@ -98,90 +98,6 @@
     }
   },
   "teams": [
-    {
-      "id": "tun_l1_apif_980",
-      "name": "ES Tunis",
-      "shortName": "EST",
-      "leagueId": "tun_l1",
-      "eloRating": 1630.0,
-      "homeGf": 1.34,
-      "homeGa": 0.82,
-      "awayGf": 0.88,
-      "awayGa": 1.12,
-      "matchesPlayed": 12,
-      "tacticalStyle": "LOW_BLOCK",
-      "formLast5": "WDWLD"
-    },
-    {
-      "id": "tun_l1_apif_989",
-      "name": "ES Zarzis",
-      "shortName": "ESZ",
-      "leagueId": "tun_l1",
-      "eloRating": 1630.0,
-      "homeGf": 1.34,
-      "homeGa": 0.82,
-      "awayGf": 0.88,
-      "awayGa": 1.12,
-      "matchesPlayed": 12,
-      "tacticalStyle": "LOW_BLOCK",
-      "formLast5": "WDWLD"
-    },
-    {
-      "id": "egy_pl_apif_15731",
-      "name": "Abu Qair Semad",
-      "shortName": "ABU",
-      "leagueId": "egy_pl",
-      "eloRating": 1630.0,
-      "homeGf": 1.42,
-      "homeGa": 1.02,
-      "awayGf": 0.98,
-      "awayGa": 1.22,
-      "matchesPlayed": 12,
-      "tacticalStyle": "COUNTER_ATTACK",
-      "formLast5": "WDWLD"
-    },
-    {
-      "id": "egy_pl_apif_1046",
-      "name": "Wadi Degla",
-      "shortName": "WAD",
-      "leagueId": "egy_pl",
-      "eloRating": 1630.0,
-      "homeGf": 1.42,
-      "homeGa": 1.02,
-      "awayGf": 0.98,
-      "awayGa": 1.22,
-      "matchesPlayed": 12,
-      "tacticalStyle": "COUNTER_ATTACK",
-      "formLast5": "WDWLD"
-    },
-    {
-      "id": "egy_pl_apif_18021",
-      "name": "Asyut Petrol",
-      "shortName": "ASY",
-      "leagueId": "egy_pl",
-      "eloRating": 1630.0,
-      "homeGf": 1.42,
-      "homeGa": 1.02,
-      "awayGf": 0.98,
-      "awayGa": 1.22,
-      "matchesPlayed": 12,
-      "tacticalStyle": "COUNTER_ATTACK",
-      "formLast5": "WDWLD"
-    },
-    {
-      "id": "egy_pl_apif_1037",
-      "name": "Enppi",
-      "shortName": "ENP",
-      "leagueId": "egy_pl",
-      "eloRating": 1630.0,
-      "homeGf": 1.42,
-      "homeGa": 1.02,
-      "awayGf": 0.98,
-      "awayGa": 1.22,
-      "matchesPlayed": 12,
-      "tacticalStyle": "COUNTER_ATTACK",
-      "formLast5": "WDWLD"
-    },
     {
       "id": "psl_apif_2700",
       "name": "Orlando Pirates",
@@ -792,7 +708,7 @@
       "eloRating": 1695.8,
       "homeGf": 1.2,
       "homeGa": 1.14,
-      "awayGf": 0.71,
+      "awayGf": 0.72,
       "awayGa": 0.99,
       "matchesPlayed": 22,
       "tacticalStyle": "LOW_BLOCK",
@@ -890,7 +806,7 @@
       "eloRating": 1676.8,
       "homeGf": 1.46,
       "homeGa": 1.02,
-      "awayGf": 0.91,
+      "awayGf": 0.92,
       "awayGa": 1.63,
       "matchesPlayed": 22,
       "tacticalStyle": "COUNTER_ATTACK",
@@ -903,7 +819,7 @@
       "leagueId": "championship",
       "eloRating": 1606.8,
       "homeGf": 1.26,
-      "homeGa": 2.36,
+      "homeGa": 2.35,
       "awayGf": 0.64,
       "awayGa": 1.74,
       "matchesPlayed": 22,
@@ -918,8 +834,8 @@
       "eloRating": 1659.6,
       "homeGf": 1.39,
       "homeGa": 1.46,
-      "awayGf": 1.16,
-      "awayGa": 1.89,
+      "awayGf": 1.17,
+      "awayGa": 1.88,
       "matchesPlayed": 22,
       "tacticalStyle": "COUNTER_ATTACK",
       "formLast5": "WDDLD"
@@ -946,7 +862,7 @@
       "eloRating": 1912.6,
       "homeGf": 2.86,
       "homeGa": 1.16,
-      "awayGf": 3.12,
+      "awayGf": 3.11,
       "awayGa": 1.11,
       "matchesPlayed": 18,
       "tacticalStyle": "POSSESSION",
@@ -1072,7 +988,7 @@
       "eloRating": 1707.6,
       "homeGf": 1.05,
       "homeGa": 1.08,
-      "awayGf": 1.44,
+      "awayGf": 1.43,
       "awayGa": 1.12,
       "matchesPlayed": 17,
       "tacticalStyle": "COUNTER_ATTACK",
@@ -1112,7 +1028,7 @@
       "shortName": "DEP",
       "leagueId": "laliga",
       "eloRating": 1676.7,
-      "homeGf": 1.21,
+      "homeGf": 1.22,
       "homeGa": 1.64,
       "awayGf": 1.27,
       "awayGa": 1.54,
@@ -1268,7 +1184,7 @@
       "eloRating": 1793.0,
       "homeGf": 2.06,
       "homeGa": 1.25,
-      "awayGf": 1.99,
+      "awayGf": 1.98,
       "awayGa": 1.48,
       "matchesPlayed": 16,
       "tacticalStyle": "HIGH_PRESS",
@@ -1281,7 +1197,7 @@
       "leagueId": "seriea",
       "eloRating": 1790.2,
       "homeGf": 1.79,
-      "homeGa": 0.7,
+      "homeGa": 0.71,
       "awayGf": 1.36,
       "awayGa": 1.42,
       "matchesPlayed": 16,
@@ -1350,7 +1266,7 @@
       "shortName": "NAP",
       "leagueId": "seriea",
       "eloRating": 1716.7,
-      "homeGf": 1.46,
+      "homeGf": 1.47,
       "homeGa": 1.08,
       "awayGf": 1.35,
       "awayGa": 1.34,
@@ -1436,7 +1352,7 @@
       "eloRating": 1622.5,
       "homeGf": 1.06,
       "homeGa": 2.06,
-      "awayGf": 1.11,
+      "awayGf": 1.12,
       "awayGa": 1.57,
       "matchesPlayed": 16,
       "tacticalStyle": "COUNTER_ATTACK",
@@ -1660,7 +1576,7 @@
       "eloRating": 1680.8,
       "homeGf": 1.78,
       "homeGa": 2.12,
-      "awayGf": 1.97,
+      "awayGf": 1.96,
       "awayGa": 1.95,
       "matchesPlayed": 14,
       "tacticalStyle": "HIGH_PRESS",
@@ -1758,7 +1674,7 @@
       "eloRating": 1845.3,
       "homeGf": 1.88,
       "homeGa": 0.73,
-      "awayGf": 2.1,
+      "awayGf": 2.09,
       "awayGa": 1.23,
       "matchesPlayed": 14,
       "tacticalStyle": "DIRECT_SET_PIECE",
@@ -1843,7 +1759,7 @@
       "homeGf": 1.21,
       "homeGa": 0.93,
       "awayGf": 1.11,
-      "awayGa": 1.44,
+      "awayGa": 1.45,
       "matchesPlayed": 14,
       "tacticalStyle": "COUNTER_ATTACK",
       "formLast5": "WLLDL"
@@ -1994,7 +1910,7 @@
       "shortName": "HAC",
       "leagueId": "ligue1",
       "eloRating": 1610.2,
-      "homeGf": 1.11,
+      "homeGf": 1.12,
       "homeGa": 1.71,
       "awayGf": 1.29,
       "awayGa": 1.79,
@@ -2109,7 +2025,7 @@
       "homeGf": 1.59,
       "homeGa": 1.71,
       "awayGf": 1.77,
-      "awayGa": 1.23,
+      "awayGa": 1.24,
       "matchesPlayed": 17,
       "tacticalStyle": "HIGH_PRESS",
       "formLast5": "LLWWW"
@@ -2148,7 +2064,7 @@
       "shortName": "EXC",
       "leagueId": "eredivisie",
       "eloRating": 1676.8,
-      "homeGf": 1.13,
+      "homeGf": 1.14,
       "homeGa": 2.41,
       "awayGf": 1.88,
       "awayGa": 1.5,
@@ -2262,7 +2178,7 @@
       "eloRating": 1877.7,
       "homeGf": 2.08,
       "homeGa": 0.96,
-      "awayGf": 2.12,
+      "awayGf": 2.11,
       "awayGa": 1.36,
       "matchesPlayed": 15,
       "tacticalStyle": "POSSESSION",
@@ -2360,7 +2276,7 @@
       "eloRating": 1710.9,
       "homeGf": 1.26,
       "homeGa": 1.44,
-      "awayGf": 1.33,
+      "awayGf": 1.34,
       "awayGa": 1.39,
       "matchesPlayed": 14,
       "tacticalStyle": "COUNTER_ATTACK",
@@ -2458,7 +2374,7 @@
       "eloRating": 1627.9,
       "homeGf": 1.4,
       "homeGa": 2.26,
-      "awayGf": 1.04,
+      "awayGf": 1.05,
       "awayGa": 1.27,
       "matchesPlayed": 15,
       "tacticalStyle": "COUNTER_ATTACK",
@@ -2500,7 +2416,7 @@
       "eloRating": 1615.6,
       "homeGf": 1.11,
       "homeGa": 1.19,
-      "awayGf": 0.97,
+      "awayGf": 0.98,
       "awayGa": 2.12,
       "matchesPlayed": 13,
       "tacticalStyle": "COUNTER_ATTACK",
@@ -2584,8 +2500,8 @@
       "eloRating": 1790.2,
       "homeGf": 2.18,
       "homeGa": 1.43,
-      "awayGf": 1.35,
-      "awayGa": 1.64,
+      "awayGf": 1.36,
+      "awayGa": 1.65,
       "matchesPlayed": 6,
       "tacticalStyle": "HIGH_PRESS",
       "formLast5": "LWWDW"
@@ -2627,7 +2543,7 @@
       "homeGf": 2.04,
       "homeGa": 1.66,
       "awayGf": 1.64,
-      "awayGa": 1.68,
+      "awayGa": 1.69,
       "matchesPlayed": 6,
       "tacticalStyle": "HIGH_PRESS",
       "formLast5": "WDWDL"
@@ -2639,7 +2555,7 @@
       "leagueId": "ucl",
       "eloRating": 1748.8,
       "homeGf": 2.4,
-      "homeGa": 1.21,
+      "homeGa": 1.22,
       "awayGf": 1.2,
       "awayGa": 1.98,
       "matchesPlayed": 6,
@@ -2823,7 +2739,7 @@
       "homeGf": 1.58,
       "homeGa": 1.44,
       "awayGf": 1.23,
-      "awayGa": 1.82,
+      "awayGa": 1.83,
       "matchesPlayed": 6,
       "tacticalStyle": "COUNTER_ATTACK",
       "formLast5": "WDLLL"
@@ -2851,7 +2767,7 @@
       "homeGf": 2.03,
       "homeGa": 1.64,
       "awayGf": 1.49,
-      "awayGa": 2.46,
+      "awayGa": 2.45,
       "matchesPlayed": 6,
       "tacticalStyle": "HIGH_PRESS",
       "formLast5": "LWLDW"
@@ -2892,7 +2808,7 @@
       "eloRating": 1689.8,
       "homeGf": 1.49,
       "homeGa": 0.92,
-      "awayGf": 1.32,
+      "awayGf": 1.33,
       "awayGa": 2.96,
       "matchesPlayed": 6,
       "tacticalStyle": "COUNTER_ATTACK",
@@ -2963,7 +2879,7 @@
       "homeGf": 2.12,
       "homeGa": 1.81,
       "awayGf": 1.18,
-      "awayGa": 2.35,
+      "awayGa": 2.34,
       "matchesPlayed": 6,
       "tacticalStyle": "HIGH_PRESS",
       "formLast5": "LLLLD"
@@ -2990,7 +2906,7 @@
       "eloRating": 1629.2,
       "homeGf": 1.74,
       "homeGa": 1.81,
-      "awayGf": 1.4,
+      "awayGf": 1.41,
       "awayGa": 2.8,
       "matchesPlayed": 6,
       "tacticalStyle": "COUNTER_ATTACK",
@@ -3003,7 +2919,7 @@
       "leagueId": "ucl",
       "eloRating": 1573.8,
       "homeGf": 1.1,
-      "homeGa": 2.15,
+      "homeGa": 2.14,
       "awayGf": 1.09,
       "awayGa": 2.85,
       "matchesPlayed": 6,
@@ -3089,7 +3005,7 @@
       "homeGf": 1.65,
       "homeGa": 1.43,
       "awayGf": 1.2,
-      "awayGa": 1.72,
+      "awayGa": 1.71,
       "matchesPlayed": 38,
       "tacticalStyle": "COUNTER_ATTACK",
       "formLast5": "LLWLD"
@@ -3240,7 +3156,7 @@
       "shortName": "BOT",
       "leagueId": "brasileirao",
       "eloRating": 1630.6,
-      "homeGf": 1.33,
+      "homeGf": 1.34,
       "homeGa": 1.17,
       "awayGf": 0.69,
       "awayGa": 2.22,
@@ -6071,9 +5987,9 @@
       "awayTeamId": "primeira_fd_5527",
       "utcDate": "2026-12-22T18:45:00Z",
       "matchdayLabel": "PPL \u2022 MD 15",
-      "homeOdds": 1.39,
-      "drawOdds": 4.64,
-      "awayOdds": 7.34,
+      "homeOdds": 1.43,
+      "drawOdds": 4.62,
+      "awayOdds": 6.54,
       "over25Odds": null,
       "under25Odds": null,
       "bttsYesOdds": null,
@@ -6137,9 +6053,9 @@
       "awayTeamId": "primeira_fd_9136",
       "utcDate": "2026-12-27T15:30:00Z",
       "matchdayLabel": "PPL \u2022 MD 16",
-      "homeOdds": 1.97,
-      "drawOdds": 3.34,
-      "awayOdds": 3.54,
+      "homeOdds": 1.99,
+      "drawOdds": 3.33,
+      "awayOdds": 3.56,
       "over25Odds": null,
       "under25Odds": null,
       "bttsYesOdds": null,
@@ -6203,8 +6119,8 @@
       "awayTeamId": "primeira_fd_712",
       "utcDate": "2026-12-28T18:45:00Z",
       "matchdayLabel": "PPL \u2022 MD 16",
-      "homeOdds": 2.02,
-      "drawOdds": 3.25,
+      "homeOdds": 2.0,
+      "drawOdds": 3.26,
       "awayOdds": 3.47,
       "over25Odds": null,
       "under25Odds": null,
@@ -6236,16 +6152,16 @@
       "awayTeamId": "primeira_fd_5529",
       "utcDate": "2026-12-28T20:45:00Z",
       "matchdayLabel": "PPL \u2022 MD 16",
-      "homeOdds": null,
-      "drawOdds": null,
-      "awayOdds": null,
+      "homeOdds": 1.08,
+      "drawOdds": 9.24,
+      "awayOdds": 18.97,
       "over25Odds": null,
       "under25Odds": null,
       "bttsYesOdds": null,
       "bttsNoOdds": null,
-      "openingHomeOdds": null,
-      "openingDrawOdds": null,
-      "openingAwayOdds": null,
+      "openingHomeOdds": 1.08,
+      "openingDrawOdds": 9.24,
+      "openingAwayOdds": 18.97,
       "stakesName": "STANDARD",
       "homeRestDays": 7,
       "awayRestDays": 8,
@@ -6269,16 +6185,16 @@
       "awayTeamId": "primeira_fd_5531",
       "utcDate": "2026-12-29T18:45:00Z",
       "matchdayLabel": "PPL \u2022 MD 16",
-      "homeOdds": null,
-      "drawOdds": null,
-      "awayOdds": null,
+      "homeOdds": 2.77,
+      "drawOdds": 3.26,
+      "awayOdds": 2.37,
       "over25Odds": null,
       "under25Odds": null,
       "bttsYesOdds": null,
       "bttsNoOdds": null,
-      "openingHomeOdds": null,
-      "openingDrawOdds": null,
-      "openingAwayOdds": null,
+      "openingHomeOdds": 2.77,
+      "openingDrawOdds": 3.26,
+      "openingAwayOdds": 2.37,
       "stakesName": "STANDARD",
       "homeRestDays": 9,
       "awayRestDays": 7,
@@ -6857,105 +6773,6 @@
       "researchNote": "Auto factors: Rest 10d vs 10d \u2022 Standard"
     },
     {
-      "id": "apif_202_1607492",
-      "leagueId": "tun_l1",
-      "homeTeamId": "tun_l1_apif_980",
-      "awayTeamId": "tun_l1_apif_989",
-      "utcDate": "2026-12-22T13:00:00+00:00",
-      "matchdayLabel": "Regular Season - 11",
-      "homeOdds": null,
-      "drawOdds": null,
-      "awayOdds": null,
-      "over25Odds": null,
-      "under25Odds": null,
-      "bttsYesOdds": null,
-      "bttsNoOdds": null,
-      "openingHomeOdds": null,
-      "openingDrawOdds": null,
-      "openingAwayOdds": null,
-      "stakesName": "STANDARD",
-      "homeRestDays": 6,
-      "awayRestDays": 6,
-      "homeFixtureSandwich": false,
-      "awayFixtureSandwich": false,
-      "awayLongTravel": false,
-      "h2hTrendName": "BALANCED",
-      "strictReferee": false,
-      "homeStrikerOut": false,
-      "homePlaymakerOut": false,
-      "homeDefenderOrGkOut": false,
-      "awayStrikerOut": false,
-      "awayPlaymakerOut": false,
-      "awayDefenderOrGkOut": false,
-      "researchNote": "Auto factors: Rest 6d vs 6d \u2022 Standard"
-    },
-    {
-      "id": "apif_233_1612309",
-      "leagueId": "egy_pl",
-      "homeTeamId": "egy_pl_apif_15731",
-      "awayTeamId": "egy_pl_apif_1046",
-      "utcDate": "2026-12-22T15:00:00+00:00",
-      "matchdayLabel": "Regular Season - 12",
-      "homeOdds": null,
-      "drawOdds": null,
-      "awayOdds": null,
-      "over25Odds": null,
-      "under25Odds": null,
-      "bttsYesOdds": null,
-      "bttsNoOdds": null,
-      "openingHomeOdds": null,
-      "openingDrawOdds": null,
-      "openingAwayOdds": null,
-      "stakesName": "STANDARD",
-      "homeRestDays": 6,
-      "awayRestDays": 6,
-      "homeFixtureSandwich": false,
-      "awayFixtureSandwich": false,
-      "awayLongTravel": false,
-      "h2hTrendName": "BALANCED",
-      "strictReferee": false,
-      "homeStrikerOut": false,
-      "homePlaymakerOut": false,
-      "homeDefenderOrGkOut": false,
-      "awayStrikerOut": false,
-      "awayPlaymakerOut": false,
-      "awayDefenderOrGkOut": false,
-      "researchNote": "Auto factors: Rest 6d vs 6d \u2022 Standard"
-    },
-    {
-      "id": "apif_233_1612310",
-      "leagueId": "egy_pl",
-      "homeTeamId": "egy_pl_apif_18021",
-      "awayTeamId": "egy_pl_apif_1037",
-      "utcDate": "2026-12-22T15:00:00+00:00",
-      "matchdayLabel": "Regular Season - 12",
-      "homeOdds": null,
-      "drawOdds": null,
-      "awayOdds": null,
-      "over25Odds": null,
-      "under25Odds": null,
-      "bttsYesOdds": null,
-      "bttsNoOdds": null,
-      "openingHomeOdds": null,
-      "openingDrawOdds": null,
-      "openingAwayOdds": null,
-      "stakesName": "STANDARD",
-      "homeRestDays": 6,
-      "awayRestDays": 6,
-      "homeFixtureSandwich": false,
-      "awayFixtureSandwich": false,
-      "awayLongTravel": false,
-      "h2hTrendName": "BALANCED",
-      "strictReferee": false,
-      "homeStrikerOut": false,
-      "homePlaymakerOut": false,
-      "homeDefenderOrGkOut": false,
-      "awayStrikerOut": false,
-      "awayPlaymakerOut": false,
-      "awayDefenderOrGkOut": false,
-      "researchNote": "Auto factors: Rest 6d vs 6d \u2022 Standard"
-    },
-    {
       "id": "apif_288_1600405",
       "leagueId": "psl",
       "homeTeamId": "psl_apif_2700",
@@ -7123,42 +6940,6 @@
   ],
   "recentResults": [
     {
-      "fixtureId": "fd_PL_560686",
-      "leagueId": "epl",
-      "homeTeamName": "Ipswich Town FC",
-      "awayTeamName": "Newcastle United FC",
-      "homeGoals": 0,
-      "awayGoals": 3,
-      "utcDate": "2026-12-12T15:00:00Z"
-    },
-    {
-      "fixtureId": "fd_PL_560690",
-      "leagueId": "epl",
-      "homeTeamName": "Liverpool FC",
-      "awayTeamName": "Leeds United FC",
-      "homeGoals": 0,
-      "awayGoals": 0,
-      "utcDate": "2026-12-12T15:00:00Z"
-    },
-    {
-      "fixtureId": "fd_PL_560691",
-      "leagueId": "epl",
-      "homeTeamName": "Fulham FC",
-      "awayTeamName": "Brentford FC",
-      "homeGoals": 0,
-      "awayGoals": 2,
-      "utcDate": "2026-12-12T15:00:00Z"
-    },
-    {
-      "fixtureId": "fd_PL_560689",
-      "leagueId": "epl",
-      "homeTeamName": "Manchester City FC",
-      "awayTeamName": "Chelsea FC",
-      "homeGoals": 3,
-      "awayGoals": 3,
-      "utcDate": "2026-12-12T17:30:00Z"
-    },
-    {
       "fixtureId": "fd_PL_560682",
       "leagueId": "epl",
       "homeTeamName": "Sunderland AFC",
@@ -7213,96 +6994,6 @@
       "utcDate": "2026-12-14T20:00:00Z"
     },
     {
-      "fixtureId": "fd_ELC_562003",
-      "leagueId": "championship",
-      "homeTeamName": "Preston North End FC",
-      "awayTeamName": "Middlesbrough FC",
-      "homeGoals": 1,
-      "awayGoals": 3,
-      "utcDate": "2026-12-12T12:30:00Z"
-    },
-    {
-      "fixtureId": "fd_ELC_562004",
-      "leagueId": "championship",
-      "homeTeamName": "Queens Park Rangers FC",
-      "awayTeamName": "Watford FC",
-      "homeGoals": 3,
-      "awayGoals": 2,
-      "utcDate": "2026-12-12T12:30:00Z"
-    },
-    {
-      "fixtureId": "fd_ELC_562005",
-      "leagueId": "championship",
-      "homeTeamName": "Stoke City FC",
-      "awayTeamName": "West Bromwich Albion FC",
-      "homeGoals": 1,
-      "awayGoals": 0,
-      "utcDate": "2026-12-12T12:30:00Z"
-    },
-    {
-      "fixtureId": "fd_ELC_562001",
-      "leagueId": "championship",
-      "homeTeamName": "Charlton Athletic FC",
-      "awayTeamName": "Swansea City AFC",
-      "homeGoals": 1,
-      "awayGoals": 1,
-      "utcDate": "2026-12-12T15:00:00Z"
-    },
-    {
-      "fixtureId": "fd_ELC_562002",
-      "leagueId": "championship",
-      "homeTeamName": "West Ham United FC",
-      "awayTeamName": "Bristol City FC",
-      "homeGoals": 2,
-      "awayGoals": 0,
-      "utcDate": "2026-12-12T15:00:00Z"
-    },
-    {
-      "fixtureId": "fd_ELC_562008",
-      "leagueId": "championship",
-      "homeTeamName": "Blackburn Rovers FC",
-      "awayTeamName": "Derby County FC",
-      "homeGoals": 0,
-      "awayGoals": 1,
-      "utcDate": "2026-12-12T15:00:00Z"
-    },
-    {
-      "fixtureId": "fd_ELC_562009",
-      "leagueId": "championship",
-      "homeTeamName": "Portsmouth FC",
-      "awayTeamName": "Birmingham City FC",
-      "homeGoals": 0,
-      "awayGoals": 1,
-      "utcDate": "2026-12-12T15:00:00Z"
-    },
-    {
-      "fixtureId": "fd_ELC_562010",
-      "leagueId": "championship",
-      "homeTeamName": "Sheffield United FC",
-      "awayTeamName": "Burnley FC",
-      "homeGoals": 3,
-      "awayGoals": 0,
-      "utcDate": "2026-12-12T15:00:00Z"
-    },
-    {
-      "fixtureId": "fd_ELC_562011",
-      "leagueId": "championship",
-      "homeTeamName": "Wolverhampton Wanderers FC",
-      "awayTeamName": "Millwall FC",
-      "homeGoals": 1,
-      "awayGoals": 1,
-      "utcDate": "2026-12-12T15:00:00Z"
-    },
-    {
-      "fixtureId": "fd_ELC_562012",
-      "leagueId": "championship",
-      "homeTeamName": "Cardiff City FC",
-      "awayTeamName": "Southampton FC",
-      "homeGoals": 4,
-      "awayGoals": 1,
-      "utcDate": "2026-12-12T15:00:00Z"
-    },
-    {
       "fixtureId": "fd_ELC_562007",
       "leagueId": "championship",
       "homeTeamName": "Lincoln City FC",
@@ -7310,33 +7001,6 @@
       "homeGoals": 2,
       "awayGoals": 2,
       "utcDate": "2026-12-13T14:00:00Z"
-    },
-    {
-      "fixtureId": "fd_PD_564782",
-      "leagueId": "laliga",
-      "homeTeamName": "Levante UD",
-      "awayTeamName": "Deportivo Alav\u00e9s",
-      "homeGoals": 3,
-      "awayGoals": 3,
-      "utcDate": "2026-12-12T13:00:00Z"
-    },
-    {
-      "fixtureId": "fd_PD_564784",
-      "leagueId": "laliga",
-      "homeTeamName": "Villarreal CF",
-      "awayTeamName": "Rayo Vallecano de Madrid",
-      "homeGoals": 2,
-      "awayGoals": 0,
-      "utcDate": "2026-12-12T15:15:00Z"
-    },
-    {
-      "fixtureId": "fd_PD_564779",
-      "leagueId": "laliga",
-      "homeTeamName": "M\u00e1laga CF",
-      "awayTeamName": "FC Barcelona",
-      "homeGoals": 0,
-      "awayGoals": 6,
-      "utcDate": "2026-12-12T17:30:00Z"
     },
     {
       "fixtureId": "fd_PD_564785",
@@ -7391,24 +7055,6 @@
       "homeGoals": 1,
       "awayGoals": 1,
       "utcDate": "2026-12-14T20:00:00Z"
-    },
-    {
-      "fixtureId": "fd_SA_558494",
-      "leagueId": "seriea",
-      "homeTeamName": "Cagliari Calcio",
-      "awayTeamName": "Venezia FC",
-      "homeGoals": 0,
-      "awayGoals": 0,
-      "utcDate": "2026-12-12T14:00:00Z"
-    },
-    {
-      "fixtureId": "fd_SA_558492",
-      "leagueId": "seriea",
-      "homeTeamName": "US Lecce",
-      "awayTeamName": "US Sassuolo Calcio",
-      "homeGoals": 0,
-      "awayGoals": 1,
-      "utcDate": "2026-12-12T17:00:00Z"
     },
     {
       "fixtureId": "fd_SA_558490",
@@ -7474,51 +7120,6 @@
       "utcDate": "2026-12-14T19:45:00Z"
     },
     {
-      "fixtureId": "fd_BL1_565884",
-      "leagueId": "bundesliga",
-      "homeTeamName": "SC Paderborn 07",
-      "awayTeamName": "SV 07 Elversberg",
-      "homeGoals": 1,
-      "awayGoals": 4,
-      "utcDate": "2026-12-12T14:30:00Z"
-    },
-    {
-      "fixtureId": "fd_BL1_565886",
-      "leagueId": "bundesliga",
-      "homeTeamName": "VfB Stuttgart",
-      "awayTeamName": "1. FC Union Berlin",
-      "homeGoals": 2,
-      "awayGoals": 1,
-      "utcDate": "2026-12-12T14:30:00Z"
-    },
-    {
-      "fixtureId": "fd_BL1_565887",
-      "leagueId": "bundesliga",
-      "homeTeamName": "Borussia Dortmund",
-      "awayTeamName": "FC Augsburg",
-      "homeGoals": 4,
-      "awayGoals": 2,
-      "utcDate": "2026-12-12T14:30:00Z"
-    },
-    {
-      "fixtureId": "fd_BL1_565890",
-      "leagueId": "bundesliga",
-      "homeTeamName": "1. FC K\u00f6ln",
-      "awayTeamName": "RB Leipzig",
-      "homeGoals": 4,
-      "awayGoals": 1,
-      "utcDate": "2026-12-12T14:30:00Z"
-    },
-    {
-      "fixtureId": "fd_BL1_565892",
-      "leagueId": "bundesliga",
-      "homeTeamName": "Borussia M\u00f6nchengladbach",
-      "awayTeamName": "Eintracht Frankfurt",
-      "homeGoals": 2,
-      "awayGoals": 2,
-      "utcDate": "2026-12-12T17:30:00Z"
-    },
-    {
       "fixtureId": "fd_BL1_565889",
       "leagueId": "bundesliga",
       "homeTeamName": "1. FSV Mainz 05",
@@ -7544,15 +7145,6 @@
       "homeGoals": 0,
       "awayGoals": 3,
       "utcDate": "2026-12-13T18:30:00Z"
-    },
-    {
-      "fixtureId": "fd_FL1_559596",
-      "leagueId": "ligue1",
-      "homeTeamName": "Paris Saint-Germain FC",
-      "awayTeamName": "Paris FC",
-      "homeGoals": 2,
-      "awayGoals": 0,
-      "utcDate": "2026-12-12T16:15:00Z"
     },
     {
       "fixtureId": "fd_FL1_559595",
@@ -7618,24 +7210,6 @@
       "utcDate": "2026-12-13T19:45:00Z"
     },
     {
-      "fixtureId": "fd_DED_558804",
-      "leagueId": "eredivisie",
-      "homeTeamName": "FC Utrecht",
-      "awayTeamName": "Fortuna Sittard",
-      "homeGoals": 1,
-      "awayGoals": 0,
-      "utcDate": "2026-12-12T15:30:00Z"
-    },
-    {
-      "fixtureId": "fd_DED_558809",
-      "leagueId": "eredivisie",
-      "homeTeamName": "SC Heerenveen",
-      "awayTeamName": "Go Ahead Eagles",
-      "homeGoals": 3,
-      "awayGoals": 0,
-      "utcDate": "2026-12-12T17:45:00Z"
-    },
-    {
       "fixtureId": "fd_DED_558802",
       "leagueId": "eredivisie",
       "homeTeamName": "PEC Zwolle",
@@ -7688,24 +7262,6 @@
       "homeGoals": 2,
       "awayGoals": 1,
       "utcDate": "2026-12-13T19:00:00Z"
-    },
-    {
-      "fixtureId": "fd_PPL_567380",
-      "leagueId": "primeira",
-      "homeTeamName": "GD Estoril Praia",
-      "awayTeamName": "CD Santa Clara",
-      "homeGoals": 2,
-      "awayGoals": 0,
-      "utcDate": "2026-12-12T15:30:00Z"
-    },
-    {
-      "fixtureId": "fd_PPL_567374",
-      "leagueId": "primeira",
-      "homeTeamName": "CS Mar\u00edtimo",
-      "awayTeamName": "Rio Ave FC",
-      "homeGoals": 1,
-      "awayGoals": 2,
-      "utcDate": "2026-12-12T18:00:00Z"
     },
     {
       "fixtureId": "fd_PPL_567376",
@@ -9886,6 +9442,42 @@
       "utcDate": "2026-12-20T20:00:00+00:00"
     },
     {
+      "fixtureId": "fd_PL_560701",
+      "leagueId": "epl",
+      "homeTeamName": "Chelsea FC",
+      "awayTeamName": "Aston Villa FC",
+      "homeGoals": 0,
+      "awayGoals": 2,
+      "utcDate": "2026-12-21T20:00:00Z"
+    },
+    {
+      "fixtureId": "fd_PD_564788",
+      "leagueId": "laliga",
+      "homeTeamName": "Athletic Club",
+      "awayTeamName": "Real Betis Balompi\u00e9",
+      "homeGoals": 2,
+      "awayGoals": 1,
+      "utcDate": "2026-12-21T20:00:00Z"
+    },
+    {
+      "fixtureId": "fd_PPL_567383",
+      "leagueId": "primeira",
+      "homeTeamName": "Rio Ave FC",
+      "awayTeamName": "Sport Lisboa e Benfica",
+      "homeGoals": 2,
+      "awayGoals": 5,
+      "utcDate": "2026-12-21T18:45:00Z"
+    },
+    {
+      "fixtureId": "fd_PPL_567387",
+      "leagueId": "primeira",
+      "homeTeamName": "FC Famalic\u00e3o",
+      "awayTeamName": "FC Porto",
+      "homeGoals": 3,
+      "awayGoals": 4,
+      "utcDate": "2026-12-21T20:45:00Z"
+    },
+    {
       "fixtureId": "fd_PL_560676",
       "leagueId": "epl",
       "homeTeamName": "Chelsea FC",
@@ -9976,13 +9568,40 @@
       "utcDate": "2026-12-06T16:30:00Z"
     },
     {
-      "fixtureId": "fd_PL_560701",
+      "fixtureId": "fd_PL_560686",
       "leagueId": "epl",
-      "homeTeamName": "Chelsea FC",
-      "awayTeamName": "Aston Villa FC",
+      "homeTeamName": "Ipswich Town FC",
+      "awayTeamName": "Newcastle United FC",
+      "homeGoals": 0,
+      "awayGoals": 3,
+      "utcDate": "2026-12-12T15:00:00Z"
+    },
+    {
+      "fixtureId": "fd_PL_560690",
+      "leagueId": "epl",
+      "homeTeamName": "Liverpool FC",
+      "awayTeamName": "Leeds United FC",
+      "homeGoals": 0,
+      "awayGoals": 0,
+      "utcDate": "2026-12-12T15:00:00Z"
+    },
+    {
+      "fixtureId": "fd_PL_560691",
+      "leagueId": "epl",
+      "homeTeamName": "Fulham FC",
+      "awayTeamName": "Brentford FC",
       "homeGoals": 0,
       "awayGoals": 2,
-      "utcDate": "2026-12-21T20:00:00Z"
+      "utcDate": "2026-12-12T15:00:00Z"
+    },
+    {
+      "fixtureId": "fd_PL_560689",
+      "leagueId": "epl",
+      "homeTeamName": "Manchester City FC",
+      "awayTeamName": "Chelsea FC",
+      "homeGoals": 3,
+      "awayGoals": 3,
+      "utcDate": "2026-12-12T17:30:00Z"
     },
     {
       "fixtureId": "fd_ELC_561989",
@@ -10046,6 +9665,96 @@
       "homeGoals": 1,
       "awayGoals": 0,
       "utcDate": "2026-12-11T20:00:00Z"
+    },
+    {
+      "fixtureId": "fd_ELC_562003",
+      "leagueId": "championship",
+      "homeTeamName": "Preston North End FC",
+      "awayTeamName": "Middlesbrough FC",
+      "homeGoals": 1,
+      "awayGoals": 3,
+      "utcDate": "2026-12-12T12:30:00Z"
+    },
+    {
+      "fixtureId": "fd_ELC_562004",
+      "leagueId": "championship",
+      "homeTeamName": "Queens Park Rangers FC",
+      "awayTeamName": "Watford FC",
+      "homeGoals": 3,
+      "awayGoals": 2,
+      "utcDate": "2026-12-12T12:30:00Z"
+    },
+    {
+      "fixtureId": "fd_ELC_562005",
+      "leagueId": "championship",
+      "homeTeamName": "Stoke City FC",
+      "awayTeamName": "West Bromwich Albion FC",
+      "homeGoals": 1,
+      "awayGoals": 0,
+      "utcDate": "2026-12-12T12:30:00Z"
+    },
+    {
+      "fixtureId": "fd_ELC_562001",
+      "leagueId": "championship",
+      "homeTeamName": "Charlton Athletic FC",
+      "awayTeamName": "Swansea City AFC",
+      "homeGoals": 1,
+      "awayGoals": 1,
+      "utcDate": "2026-12-12T15:00:00Z"
+    },
+    {
+      "fixtureId": "fd_ELC_562002",
+      "leagueId": "championship",
+      "homeTeamName": "West Ham United FC",
+      "awayTeamName": "Bristol City FC",
+      "homeGoals": 2,
+      "awayGoals": 0,
+      "utcDate": "2026-12-12T15:00:00Z"
+    },
+    {
+      "fixtureId": "fd_ELC_562008",
+      "leagueId": "championship",
+      "homeTeamName": "Blackburn Rovers FC",
+      "awayTeamName": "Derby County FC",
+      "homeGoals": 0,
+      "awayGoals": 1,
+      "utcDate": "2026-12-12T15:00:00Z"
+    },
+    {
+      "fixtureId": "fd_ELC_562009",
+      "leagueId": "championship",
+      "homeTeamName": "Portsmouth FC",
+      "awayTeamName": "Birmingham City FC",
+      "homeGoals": 0,
+      "awayGoals": 1,
+      "utcDate": "2026-12-12T15:00:00Z"
+    },
+    {
+      "fixtureId": "fd_ELC_562010",
+      "leagueId": "championship",
+      "homeTeamName": "Sheffield United FC",
+      "awayTeamName": "Burnley FC",
+      "homeGoals": 3,
+      "awayGoals": 0,
+      "utcDate": "2026-12-12T15:00:00Z"
+    },
+    {
+      "fixtureId": "fd_ELC_562011",
+      "leagueId": "championship",
+      "homeTeamName": "Wolverhampton Wanderers FC",
+      "awayTeamName": "Millwall FC",
+      "homeGoals": 1,
+      "awayGoals": 1,
+      "utcDate": "2026-12-12T15:00:00Z"
+    },
+    {
+      "fixtureId": "fd_ELC_562012",
+      "leagueId": "championship",
+      "homeTeamName": "Cardiff City FC",
+      "awayTeamName": "Southampton FC",
+      "homeGoals": 4,
+      "awayGoals": 1,
+      "utcDate": "2026-12-12T15:00:00Z"
     },
     {
       "fixtureId": "fd_PD_564772",
@@ -10147,13 +9856,31 @@
       "utcDate": "2026-12-11T20:00:00Z"
     },
     {
-      "fixtureId": "fd_PD_564788",
+      "fixtureId": "fd_PD_564782",
       "leagueId": "laliga",
-      "homeTeamName": "Athletic Club",
-      "awayTeamName": "Real Betis Balompi\u00e9",
+      "homeTeamName": "Levante UD",
+      "awayTeamName": "Deportivo Alav\u00e9s",
+      "homeGoals": 3,
+      "awayGoals": 3,
+      "utcDate": "2026-12-12T13:00:00Z"
+    },
+    {
+      "fixtureId": "fd_PD_564784",
+      "leagueId": "laliga",
+      "homeTeamName": "Villarreal CF",
+      "awayTeamName": "Rayo Vallecano de Madrid",
       "homeGoals": 2,
-      "awayGoals": 1,
-      "utcDate": "2026-12-21T20:00:00Z"
+      "awayGoals": 0,
+      "utcDate": "2026-12-12T15:15:00Z"
+    },
+    {
+      "fixtureId": "fd_PD_564779",
+      "leagueId": "laliga",
+      "homeTeamName": "M\u00e1laga CF",
+      "awayTeamName": "FC Barcelona",
+      "homeGoals": 0,
+      "awayGoals": 6,
+      "utcDate": "2026-12-12T17:30:00Z"
     },
     {
       "fixtureId": "fd_SA_558502",
@@ -10253,6 +9980,24 @@
       "homeGoals": 2,
       "awayGoals": 3,
       "utcDate": "2026-12-11T19:45:00Z"
+    },
+    {
+      "fixtureId": "fd_SA_558494",
+      "leagueId": "seriea",
+      "homeTeamName": "Cagliari Calcio",
+      "awayTeamName": "Venezia FC",
+      "homeGoals": 0,
+      "awayGoals": 0,
+      "utcDate": "2026-12-12T14:00:00Z"
+    },
+    {
+      "fixtureId": "fd_SA_558492",
+      "leagueId": "seriea",
+      "homeTeamName": "US Lecce",
+      "awayTeamName": "US Sassuolo Calcio",
+      "homeGoals": 0,
+      "awayGoals": 1,
+      "utcDate": "2026-12-12T17:00:00Z"
     },
     {
       "fixtureId": "fd_BL1_565873",
@@ -10370,6 +10115,51 @@
       "homeGoals": 1,
       "awayGoals": 3,
       "utcDate": "2026-12-11T19:30:00Z"
+    },
+    {
+      "fixtureId": "fd_BL1_565884",
+      "leagueId": "bundesliga",
+      "homeTeamName": "SC Paderborn 07",
+      "awayTeamName": "SV 07 Elversberg",
+      "homeGoals": 1,
+      "awayGoals": 4,
+      "utcDate": "2026-12-12T14:30:00Z"
+    },
+    {
+      "fixtureId": "fd_BL1_565886",
+      "leagueId": "bundesliga",
+      "homeTeamName": "VfB Stuttgart",
+      "awayTeamName": "1. FC Union Berlin",
+      "homeGoals": 2,
+      "awayGoals": 1,
+      "utcDate": "2026-12-12T14:30:00Z"
+    },
+    {
+      "fixtureId": "fd_BL1_565887",
+      "leagueId": "bundesliga",
+      "homeTeamName": "Borussia Dortmund",
+      "awayTeamName": "FC Augsburg",
+      "homeGoals": 4,
+      "awayGoals": 2,
+      "utcDate": "2026-12-12T14:30:00Z"
+    },
+    {
+      "fixtureId": "fd_BL1_565890",
+      "leagueId": "bundesliga",
+      "homeTeamName": "1. FC K\u00f6ln",
+      "awayTeamName": "RB Leipzig",
+      "homeGoals": 4,
+      "awayGoals": 1,
+      "utcDate": "2026-12-12T14:30:00Z"
+    },
+    {
+      "fixtureId": "fd_BL1_565892",
+      "leagueId": "bundesliga",
+      "homeTeamName": "Borussia M\u00f6nchengladbach",
+      "awayTeamName": "Eintracht Frankfurt",
+      "homeGoals": 2,
+      "awayGoals": 2,
+      "utcDate": "2026-12-12T17:30:00Z"
     },
     {
       "fixtureId": "fd_FL1_559625",
@@ -10570,6 +10360,15 @@
       "utcDate": "2026-12-11T19:45:00Z"
     },
     {
+      "fixtureId": "fd_FL1_559596",
+      "leagueId": "ligue1",
+      "homeTeamName": "Paris Saint-Germain FC",
+      "awayTeamName": "Paris FC",
+      "homeGoals": 2,
+      "awayGoals": 0,
+      "utcDate": "2026-12-12T16:15:00Z"
+    },
+    {
       "fixtureId": "fd_DED_558827",
       "leagueId": "eredivisie",
       "homeTeamName": "ADO Den Haag",
@@ -10685,6 +10484,24 @@
       "homeGoals": 3,
       "awayGoals": 2,
       "utcDate": "2026-12-06T13:30:00Z"
+    },
+    {
+      "fixtureId": "fd_DED_558804",
+      "leagueId": "eredivisie",
+      "homeTeamName": "FC Utrecht",
+      "awayTeamName": "Fortuna Sittard",
+      "homeGoals": 1,
+      "awayGoals": 0,
+      "utcDate": "2026-12-12T15:30:00Z"
+    },
+    {
+      "fixtureId": "fd_DED_558809",
+      "leagueId": "eredivisie",
+      "homeTeamName": "SC Heerenveen",
+      "awayTeamName": "Go Ahead Eagles",
+      "homeGoals": 3,
+      "awayGoals": 0,
+      "utcDate": "2026-12-12T17:45:00Z"
     },
     {
       "fixtureId": "fd_PPL_567356",
@@ -10822,22 +10639,22 @@
       "utcDate": "2026-12-11T20:15:00Z"
     },
     {
-      "fixtureId": "fd_PPL_567383",
+      "fixtureId": "fd_PPL_567380",
       "leagueId": "primeira",
-      "homeTeamName": "Rio Ave FC",
-      "awayTeamName": "Sport Lisboa e Benfica",
+      "homeTeamName": "GD Estoril Praia",
+      "awayTeamName": "CD Santa Clara",
       "homeGoals": 2,
-      "awayGoals": 5,
-      "utcDate": "2026-12-21T18:45:00Z"
+      "awayGoals": 0,
+      "utcDate": "2026-12-12T15:30:00Z"
     },
     {
-      "fixtureId": "fd_PPL_567387",
+      "fixtureId": "fd_PPL_567374",
       "leagueId": "primeira",
-      "homeTeamName": "FC Famalic\u00e3o",
-      "awayTeamName": "FC Porto",
-      "homeGoals": 3,
-      "awayGoals": 4,
-      "utcDate": "2026-12-21T20:45:00Z"
+      "homeTeamName": "CS Mar\u00edtimo",
+      "awayTeamName": "Rio Ave FC",
+      "homeGoals": 1,
+      "awayGoals": 2,
+      "utcDate": "2026-12-12T18:00:00Z"
     },
     {
       "fixtureId": "fd_CL_575401",
@@ -11382,7 +11199,7 @@
   ],
   "meta": {
     "leaguesConfigured": 45,
-    "apifStandingsCursor": 8,
+    "apifStandingsCursor": 14,
     "oddsLastFetchedUtc": {
       "epl": "2026-12-21T08:23:15.223709+00:00",
       "seriea": "2026-12-20T07:45:58.632178+00:00",
@@ -11399,7 +11216,7 @@
       "pol_eks": "2026-12-17T12:39:13.030287+00:00",
       "a_league": "2026-12-20T18:42:29.361479+00:00",
       "laliga": "2026-12-21T08:23:15.223709+00:00",
-      "primeira": "2026-12-21T18:40:52.049512+00:00",
+      "primeira": "2026-12-22T18:42:17.234831+00:00",
       "laliga2": "2026-12-21T08:23:15.223709+00:00",
       "sco_prem": "2026-12-20T07:45:58.632178+00:00",
       "sui_super": "2026-12-20T07:45:58.632178+00:00",
@@ -11407,7 +11224,7 @@
       "mls": "2026-12-18T07:56:37.548095+00:00",
       "j1_league": "2026-12-18T07:56:37.548095+00:00"
     },
-    "oddsApiRemaining": 418,
+    "oddsApiRemaining": 417,
     "apiFootballRemaining": 99,
     "teamPositions": {
       "epl_fd_57": 1,
